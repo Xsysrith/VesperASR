@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vesperasr"
+dynamic = ["version"]
+description = "Streaming speech recognition with turn timing, barge-in and whisper detection for voice agents, built on NVIDIA Nemotron ASR Streaming"
+readme = "PYPI.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "LICENSE-OpenMDW-1.1", "NOTICE"]
+authors = [{ name = "Xsysrith" }]
+keywords = ["speech-recognition", "turn-detection", "end-of-turn", "voice-agents", "barge-in", "streaming", "asr"]
+dependencies = ["numpy", "torch", "soundfile"]
+
+[project.optional-dependencies]
+cpu = ["onnxruntime"]
+gpu = ["onnxruntime-gpu==1.22.0"]
+mic = ["sounddevice"]
+pipecat = ["pipecat-ai"]
+
+[project.urls]
+Homepage = "https://github.com/Xsysrith/VesperASR"
+Models = "https://huggingface.co/Xsysrith/VesperASR"
+
+[project.scripts]
+vesperasr-models = "get_models:main"
+vesperasr-demo = "demo:main"
+
+[tool.setuptools]
+py-modules = ["vesperasr", "vesperasr_pipecat", "vesper_graph_encoder", "vesper_hist", "vesper_send_policy", "vesper_turn_batched", "vesper_turn_branch", "vesper_vocalization", "get_models", "demo"]
+packages = ["vesperasr_data"]
+
+[tool.setuptools.package-dir]
+"" = "."
+vesperasr_data = "assets"
+
+[tool.setuptools.package-data]
+vesperasr_data = ["*.onnx", "*.npy", "*.npz", "*.txt", "manifest.json"]
+
+[tool.setuptools.dynamic]
+version = { attr = "vesperasr.__version__" }

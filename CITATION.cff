@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use VesperASR, a citation or a mention is appreciated but not required."
+title: "VesperASR"
+type: software
+abstract: "VesperASR-0.7B-EOU: NVIDIA Nemotron 3.5 ASR Streaming 0.6B (frozen) plus 98M parameters of VesperASR heads for streaming transcription, turn timing, barge-in and whisper detection."
+version: 1.0.1
+authors:
+  - family-names: "Anderson"
+    given-names: "Xhaiden"
+    alias: "Xsysrith"
+    email: "Xsysrith@gmail.com"
+license: MIT

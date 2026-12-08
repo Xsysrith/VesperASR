@@ -1,0 +1,22 @@
+VesperASR is licensed under the MIT License (see LICENSE), copyright (c) 2026
+Xhaiden Anderson (Xsysrith). It includes the following third-party material under its own
+terms.
+
+1. Nemotron 3.5 ASR Streaming 0.6B (NVIDIA)
+   https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b
+   Licence: OpenMDW-1.1, https://openmdw.ai/license/1-1/
+   A copy of the agreement is in LICENSE-OpenMDW-1.1.
+   Applies to the exported backbone files in models/ (encoder, decoder, joiner)
+   and to anything that redistributes them. If you distribute any portion of
+   these files, keep a copy of the OpenMDW-1.1 agreement and the copyright and
+   origin notices of the original model with your distribution. NVIDIA's own
+   notices are in the model repository linked above.
+
+2. Silero VAD
+   https://github.com/snakers4/silero-vad
+   Licence: MIT, copyright (c) 2020-present Silero Team.
+   Applies to assets/silero_vad_16k_op15.onnx. The permission notice of the
+   MIT License must be kept with copies of that file.
+
+No training data is included in this release. The datasets and models used to
+train and label the heads are listed in the README under Licences.

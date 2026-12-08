@@ -1,0 +1,92 @@
+{
+ "name": "VesperASR-0.7B-EOU",
+ "project": "VesperASR",
+ "title": "VesperASR-0.7B-EOU: NVIDIA Nemotron 3.5 ASR Streaming 0.6B (frozen) plus VesperASR heads; EOU = end of utterance",
+ "version": "1.0.1",
+ "author": "Xhaiden Anderson",
+ "author_handle": "Xsysrith",
+ "contact": "Xsysrith@gmail.com",
+ "license": {
+  "code_and_heads": "MIT, Copyright (c) 2026 Xhaiden Anderson (Xsysrith)",
+  "backbone_files": "OpenMDW-1.1 (NVIDIA Nemotron 3.5 ASR Streaming 0.6B): decoder, joiner and encoder files in models/; text in LICENSE-OpenMDW-1.1",
+  "silero_vad": "MIT (Silero Team): assets/silero_vad_16k_op15.onnx"
+ },
+ "created": "2026-12-06",
+ "precision": "int8",
+ "backbone": "NVIDIA Nemotron streaming ASR (frozen), read through encoder taps",
+ "backbone_params": 637997356,
+ "backbone_param_breakdown": {
+  "decoder.int8.onnx": 14940170,
+  "joiner.int8.onnx": 9455654,
+  "encoder_taps_mixed_int8_fp16w.onnx": 613601532
+ },
+ "components": [
+  {
+   "component": "vesperturn",
+   "component_params": 76095508
+  },
+  {
+   "component": "vesperturn-decision-branch",
+   "component_params": 22023520
+  },
+  {
+   "component": "vespersend",
+   "component_params": 28818
+  },
+  {
+   "component": "vespervocalization",
+   "component_params": 2163
+  }
+ ],
+ "total_params": 736147365,
+ "heads_params": 98150009,
+ "data": {
+  "included": "none: this release contains no training data or datasets",
+  "train": "OtoSpeech 280 h + Open Yap 1k",
+  "turn_labels": "Gemma 4 12B-it ratings, extended by a classifier",
+  "branch_targets": "Outcomes of recorded conversations, pause explanations, ideal-wait ratings and a sentence-completeness score labelled by Gemma and Qwen from the words and the later audio (training only; no text model at inference)"
+ },
+ "runtime": {
+  "vad": "Silero (the heads' own input)",
+  "send_policy": "two stages from the decision branch outputs: a send (hand the words to the LLM) and a commit (start talking), both per preset; 0.16 s floor, 3 s cap; or, with policy='threshold', both at once where the end-of-turn probability reaches a set threshold (vesper_send_policy.py)",
+  "gpu_encoder": "encoder_taps_gpu.onnx: the encoder graph rewritten for CUDA graphs (same weights, read from the encoder file); used on a GPU, with the plain encoder as the fallback"
+ },
+ "files": {
+  "decoder.int8.onnx": {
+   "bytes": 14978905,
+   "sha256": "7850885911edfa6bee731a210d2b38f9608591a502a806c3f94b255f3ccd507b"
+  },
+  "encoder_taps_gpu.onnx": {
+   "bytes": 43165409,
+   "sha256": "430b7c40a94a847f2bd824239103ae9595802c95b57c0b4356e66cd2d620a819"
+  },
+  "encoder_taps_mixed_int8_fp16w.onnx": {
+   "bytes": 42693907,
+   "sha256": "01e4db0f792eb12136251a924b1a0c783729b6f90ff4e2e4bd195d07340cd294"
+  },
+  "encoder_taps_mixed_int8_fp16w.onnx.data": {
+   "bytes": 918918656,
+   "sha256": "5d57ee19662e3d648f0dcde5535ce30dd7cc4f3757a49cc630c4dada8e0564df"
+  },
+  "joiner.int8.onnx": {
+   "bytes": 9505268,
+   "sha256": "077adc9361d000f7e72748337122eb9d90a1efa5e23d75dfa1d313d5509840f7"
+  },
+  "vespersend.pt": {
+   "bytes": 153597,
+   "sha256": "2d241b4854f827d0f8eb89fd0546b6d44f077954a56ceb1ae52e7b1438390d3d"
+  },
+  "vesperturn_branch_int8.pt": {
+   "bytes": 22505793,
+   "sha256": "6b4352ae388310025c50cf0f57c38be164c2206eea2dedd3674ae8df62df81b0"
+  },
+  "vesperturn_int8.pt": {
+   "bytes": 77791211,
+   "sha256": "47c14434b5faf8c19383e45d92135df146209734be94eaa4c6090af85540288b"
+  },
+  "vespervocalization_int8.pt": {
+   "bytes": 18067,
+   "sha256": "97185bc93b444a6ba825b64c16717d5a88885ae9d2f46705ef624de8595bc268"
+  }
+ }
+}

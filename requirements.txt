@@ -1,0 +1,5 @@
+numpy
+torch
+onnxruntime
+soundfile
+sounddevice      # microphone demo and example only
