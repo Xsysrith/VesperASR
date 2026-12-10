@@ -103,7 +103,7 @@ def test_model_files_carry_the_runtime_version():
         warnings.simplefilter("error", RuntimeWarning)                       # a mixed-release folder would warn
         V.VesperASR(MODELS)
     for f in ("vesperturn_int8.pt", "vesperturn_branch_int8.pt", "vespervocalization_int8.pt"):
-        assert torch.load(MODELS / f, map_location="cpu", weights_only=False)["meta"]["version"] == V.__version__
+        assert torch.load(MODELS / f, map_location="cpu", weights_only=False)["meta"]["version"] == V.MODELS_VERSION
 
 
 @needs_models

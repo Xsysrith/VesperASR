@@ -44,7 +44,8 @@ WIN = 1500                   # frames of context the heads were trained and scor
 BLANK = 13087
 # the encoder takes a language prompt (index into the model's prompt dictionary); 'auto' lets the model pick the language and switch between them. The heads were trained on en-US encoder features
 PROMPTS = {"en-US": 0, "en": 0, "en-GB": 1, "es": 3, "es-ES": 2, "zh": 4, "hi": 6, "ar": 7, "fr": 8, "de": 9, "ja": 10, "ru": 11, "pt": 13, "pt-BR": 12, "ko": 14, "it": 15, "nl": 16, "pl": 17, "tr": 18, "uk": 19, "auto": 101}
-__version__ = "1.0.1"          # the model files carry the same number in their metadata (checked at load)
+__version__ = "1.0.2"
+MODELS_VERSION = "1.0.1"       # the model files this code runs, as stored in their metadata (checked at load); also the release get_models.py downloads
 PHASES = (0,)                 # staggered encoder phases in 80 ms steps: a second encoder pass on the audio delayed by 4 x 80 ms releases a chunk 320 ms apart from the first,
                              # so the heads always read a meaning feature at most 240 ms old (instead of up to 560 ms); (0,) = a single encoder pass
 
@@ -713,7 +714,7 @@ class VesperASR:
         s.finish()
 
     def _check_versions(self):
-        """every VesperASR model file stores the release it belongs to; warn (do not fail) when a folder mixes releases"""
+        """every VesperASR model file stores its model version; warn (do not fail) when a folder holds others"""
         import torch
         seen = {"vesperturn_int8.pt": str(self.turn.meta.get("version", "unknown"))}              # the 78 MB turn bundle is already loaded
         for f in ("vesperturn_branch_int8.pt", "vespersend.pt") + (("vespervocalization_int8.pt",) if self.voc else ()):
@@ -721,9 +722,9 @@ class VesperASR:
                 seen[f] = str(torch.load(self.find(f), map_location="cpu", weights_only=False).get("meta", {}).get("version", "unknown"))
             except Exception:                                                  # an unreadable meta block never stops the runtime
                 seen[f] = "unknown"
-        bad = {f: v for f, v in seen.items() if v != __version__}
+        bad = {f: v for f, v in seen.items() if v != MODELS_VERSION}
         if bad:
-            warnings.warn(f"vesperasr.py is {__version__} but " + ", ".join(f"{f} is {v}" for f, v in bad.items()) + ": re-download the release files so code and models match.", RuntimeWarning, stacklevel=3)
+            warnings.warn(f"vesperasr {__version__} runs the {MODELS_VERSION} model files but " + ", ".join(f"{f} is {v}" for f, v in bad.items()) + ": download them again with get_models.py.", RuntimeWarning, stacklevel=3)
 
     def stream(self, preset="balanced", fast=True, fast_margin=None, standby=4.0, duck=False, duck_after=0.06, duck_release=0.4, history_s=30.0, policy="adaptive", eot_threshold=None, **policy_kw):
         """preset: "balanced" (default) or another eagerness: "instant" / "snappy" / "careful" / "patient". price=, threshold=, eps=, ramp= override single numbers of it (vesper_send_policy.SendPolicy).
