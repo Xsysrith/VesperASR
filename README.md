@@ -19,8 +19,8 @@
 **Model:** VesperASR-0.7B-EOU, 0.74B parameters in all: [NVIDIA Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (frozen, 638M) plus 98M of VesperASR heads. EOU stands for end of utterance.
 
 
-<img alt="VesperASR model card. Quick when you have finished, patient when you haven't: no set wait, it decides each time from what you said and how you said it. After a finished sentence, words sent to the LLM before the real person started speaking: balanced 76%, re-tuned Smart Turn 42%, 0.7 s silence timer 64%. Leaves you waiting (finished, no reply 2 s later): balanced 7.5%, re-tuned Smart Turn 39%, 0.7 s silence timer 1.5%. Starts talking on a mid-thought pause: balanced 2.2%, re-tuned Smart Turn 1.8%, 0.7 s silence timer 21%. 3.6x faster than real time on an Intel i7-12700F CPU, 12.5x on an NVIDIA RTX 5070 GPU. Full table below." src="assets/send_policy_light.png#gh-light-mode-only">
-<img alt="VesperASR model card. Quick when you have finished, patient when you haven't: no set wait, it decides each time from what you said and how you said it. After a finished sentence, words sent to the LLM before the real person started speaking: balanced 76%, re-tuned Smart Turn 42%, 0.7 s silence timer 64%. Leaves you waiting (finished, no reply 2 s later): balanced 7.5%, re-tuned Smart Turn 39%, 0.7 s silence timer 1.5%. Starts talking on a mid-thought pause: balanced 2.2%, re-tuned Smart Turn 1.8%, 0.7 s silence timer 21%. 3.6x faster than real time on an Intel i7-12700F CPU, 12.5x on an NVIDIA RTX 5070 GPU. Full table below." src="assets/send_policy_dark.png#gh-dark-mode-only">
+<img alt="VesperASR model card. Quick when you have finished, patient when you haven't: no set wait, it decides each time from what you said and how you said it. After a finished sentence, words sent to the LLM before the real person started speaking: balanced 74%, re-tuned Smart Turn 42%, 0.7 s silence timer 64%. Leaves you waiting (finished, no reply 2 s later): balanced 6.5%, re-tuned Smart Turn 39%, 0.7 s silence timer 1.5%. Starts talking on a mid-thought pause: balanced 2.5%, re-tuned Smart Turn 1.8%, 0.7 s silence timer 21%. 3.6x faster than real time on an Intel i7-12700F CPU, 12.5x on an NVIDIA RTX 5070 GPU. Full table below." src="assets/send_policy_light.png#gh-light-mode-only">
+<img alt="VesperASR model card. Quick when you have finished, patient when you haven't: no set wait, it decides each time from what you said and how you said it. After a finished sentence, words sent to the LLM before the real person started speaking: balanced 74%, re-tuned Smart Turn 42%, 0.7 s silence timer 64%. Leaves you waiting (finished, no reply 2 s later): balanced 6.5%, re-tuned Smart Turn 39%, 0.7 s silence timer 1.5%. Starts talking on a mid-thought pause: balanced 2.5%, re-tuned Smart Turn 1.8%, 0.7 s silence timer 21%. 3.6x faster than real time on an Intel i7-12700F CPU, 12.5x on an NVIDIA RTX 5070 GPU. Full table below." src="assets/send_policy_dark.png#gh-dark-mode-only">
 
 <details>
 <summary>The figure above as text</summary>
@@ -30,18 +30,18 @@ Quick when you have finished, patient when you haven't: transcript, turn end, ba
 | System | Test 1, finished sentence: sent before the person spoke (of 749) | Typical send (median) | Middle half | Left waiting: no reply by 2 s | No reply by 3 s | Test 2, mid-thought pause: starts talking (of 600) |
 |---|---|---|---|---|---|---|
 | A real person (reference, voice starts) | - | 1.15 s | 0.70 to 1.74 s | - | none (by selection) | not measured |
-| VesperASR, instant | 85% | 0.36 s | 0.30 s to 0.48 s | 1.6% | 0.8% | 11% |
-| VesperASR, snappy | 79% | 0.42 s | 0.32 s to 0.98 s | 2.3% | 0.8% | 6.2% |
-| VesperASR, balanced (default) | 76% | 0.46 s | 0.32 s to 1.02 s | 7.5% | 2.1% | 2.2% |
-| VesperASR, careful | 69% | 0.82 s | 0.40 s to 1.22 s | 23% | 6.5% | 0.8% |
-| VesperASR, patient | 52% | 1.20 s | 0.56 s to 1.62 s | 50% | 16% | 0.2% |
+| VesperASR, instant | 83% | 0.42 s | 0.30 s to 0.68 s | 1.5% | 0.7% | 12% |
+| VesperASR, snappy | 79% | 0.44 s | 0.32 s to 0.98 s | 1.9% | 0.8% | 7.2% |
+| VesperASR, balanced (default) | 74% | 0.48 s | 0.36 s to 1.08 s | 6.5% | 2.0% | 2.5% |
+| VesperASR, careful | 68% | 0.88 s | 0.42 s to 1.24 s | 20% | 6.1% | 0.8% |
+| VesperASR, patient | 50% | 1.26 s | 0.64 s to 1.68 s | 46% | 14% | 0.2% |
 | Smart Turn v3.2, default settings | 41% | over 3 s | 0.37 s to 3.00 s | 55% | 55% | 5.0% |
 | Smart Turn v3.2, re-tuned | 42% | 0.90 s | 0.80 s to 2.66 s | 39% | 7.2% | 1.8% |
 | fixed silence timer (Silero VAD), 0.1 s | 94% | 0.26 s | 0.19 s to 0.32 s | 0.1% | 0.0% | 83% |
 | fixed silence timer (Silero VAD), 0.7 s | 64% | 0.83 s | 0.80 s to 0.90 s | 1.5% | 0.7% | 21% |
 | fixed silence timer (Silero VAD), 2 s | 14% | 2.14 s | 2.11 s to 2.21 s | 99% | 6.0% | 0.3% |
 
-The point: there is no set wait; VesperASR decides each time from what you said and how you said it. Balanced sends a finished sentence to the LLM a median 0.46 s after the last word, and starts talking on a mid-thought pause 2.2% of the time, against 21% for a 0.7 s timer.
+The point: there is no set wait; VesperASR decides each time from what you said and how you said it. Balanced sends a finished sentence to the LLM a median 0.48 s after the last word, and starts talking on a mid-thought pause 2.5% of the time, against 21% for a 0.7 s timer.
 
 How to read it: a system's time is when your words go to the LLM, which still has to produce an answer and a voice; a person's time is when their voice starts. For VesperASR, Test 1 is the **send** (a send inside a pause is cancelled if the person goes on) and Test 2 counts the **commit**, the moment it would start talking. The other systems decide once, so their send is their reply. Half of the real people started 0.7 to 1.7 s after the last word. A person had already judged you finished before they spoke, so that is the latest a send should go out, not a target.
 
@@ -65,13 +65,13 @@ Development-set benchmark (TurnBench v2 dev, AUC at +200 ms): 0.815 end of turn,
 
 **Where TurnBench v2 agrees.** It scores causal per-frame probabilities at hidden decision points that treat positives and negatives alike, which fixes v1, where simple voice-activity rules could rank near the top.
 
-**Where it doesn't.** It measures one decision, 200 ms after a pause, with AUC and balanced accuracy, and does not score how long an agent waits, patience on unfinished thoughts or wasted calls. It lets entries read both speakers' channels; its own notes say "in deployment that channel is the agent itself". On dev, how long speech goes on after the onset predicts its interruption labels better than our output does (0.802 with a readout that adds our user-is-speaking-now output, against 0.727; see [Results](#dev-set-benchmark)). That is odd, since our output was trained on labels an LLM gave from context and from the effect on the conversation. It may come from the benchmark's labelling style or its mix of recordings; we have not tested which. So we report it as a measure of one skill and do not tune for it.
+**Where it doesn't.** It measures one decision, 200 ms after a pause, with AUC and balanced accuracy, and does not score how long an agent waits, patience on unfinished thoughts or wasted calls. It lets entries read both speakers' channels; its own notes say "in deployment that channel is the agent itself". On dev, how long speech goes on after the onset predicts its interruption labels better than our output does (0.807 with a readout that adds our user-is-speaking-now output, against 0.738; see [Results](#dev-set-benchmark)). That is odd, since our output was trained on labels an LLM gave from context and from the effect on the conversation. It may come from the benchmark's labelling style or its mix of recordings; we have not tested which. So we report it as a measure of one skill and do not tune for it.
 
 ## Why use it
 
 | | A silence timer or VAD endpointer | VesperASR |
 |---|---|---|
-| **When it answers** | After a fixed quiet period, the same for "my number is five five five..." and "thanks, that's all" | Per frame, from what was said and how it sounded: a finished sentence is sent a median 0.36 s after the last word on `instant`, 0.46 s on `balanced` (test 1 above) |
+| **When it answers** | After a fixed quiet period, the same for "my number is five five five..." and "thanks, that's all" | Per frame, from what was said and how it sounded: a finished sentence is sent a median 0.42 s after the last word on `instant`, 0.48 s on `balanced` (test 1 above) |
 | **Wrong guesses** | Cut people off, or wait too long to be safe | A premature send is cancelled and resent whole, and the reply is held back until the commit; you pick the trade with one preset |
 | **Barge-in** | Separate model, or guess from VAD | The same pass: `Interrupt` fires while the agent speaks, for a real interruption and not for a backchannel. Optional `Duck` / `Unduck` events lower and restore your TTS volume meanwhile |
 | **Whispers** | Not available | Each word carries a whisper score and the transcript has whisper segments |
@@ -178,10 +178,10 @@ for ev in stream.finish():                            # at the end of the stream
 
 ## Choosing a preset
 
-Every pause gets two decisions. **Send** hands the words to your LLM; **Commit** says start talking. Both fire on the first silent frame where a small network, reading the decision branch's outputs and the silence so far, has gathered enough confidence, and neither can fire before 0.16 s of silence or after 3 s. The silence is counted from the branch's own "still talking" output, so it starts about when the user stopped and not when a voice detector notices.
+Every pause gets two decisions. **Send** hands the words to your LLM; **Commit** says start talking. Both fire on the first silent frame where a small network, reading the decision branch's outputs and the silence so far, has gathered enough confidence, and neither can fire before 0.16 s of silence or after 3 s. Silence is counted while both the branch's "still talking" output and the voice detector read quiet.
 
 - the **send** network is trained on the consequence: a send before a pause ends costs a wasted LLM call, a send after a real end costs the wait, at the price the preset asks for;
-- the **commit** network is trained on how long people actually wait: it is fed ratings of what a considerate listener would do at each pause (a short wait after a finished sentence, a longer one after a half-said thought), and a commit during a pause the user then continues costs more where the rating says that wait was too early;
+- the **commit** network is trained on ratings of how long a considerate listener would wait at each pause (a short wait after a finished sentence, a longer one after a half-said thought), and a commit during a pause the user then continues costs more where the rating says that wait was too early;
 - a pause that gets a send and then more speech is cancelled; if the words were already committed, `Cancel(committed=True)`.
 
 | Preset | Characteristic |
@@ -196,11 +196,11 @@ Measured on held-out sessions, as described in [Results](#send-policy):
 
 | Preset | Wasted sends per turn end | Finished sentence: reply after the last word, median | p90 | Pauses the user went on after that got a commit |
 |---|---|---|---|---|
-| `instant` | 0.65 | 0.24 s | 0.88 s | 44% |
-| `snappy` | 0.54 | 0.26 s | 1.12 s | 36% |
-| `balanced` (default) | 0.47 | 0.52 s | 1.72 s | 24% |
-| `careful` | 0.40 | 1.08 s | 3.00 s | 14% |
-| `patient` | 0.25 | 1.92 s | 3.00 s | 8% |
+| `instant` | 0.62 | 0.28 s | 1.04 s | 41% |
+| `snappy` | 0.51 | 0.34 s | 1.36 s | 34% |
+| `balanced` (default) | 0.44 | 0.82 s | 2.75 s | 20% |
+| `careful` | 0.36 | 1.56 s | 3.00 s | 11% |
+| `patient` | 0.21 | 2.44 s | 3.00 s | 7% |
 
 Change preset at any time with `stream.policy.set_preset("patient")`. `price=`, `threshold=`, `reply_price=` and `reply_threshold=` override single numbers of a preset (`rt.stream("balanced", threshold=0.4)`). A wasted send is a send the user then talked over: the turn is cancelled and sent again whole when they finish. If your LLM calls are cheap, take `snappy` or `instant`; if a talk-over is costly, take `careful` or `patient`.
 
@@ -219,12 +219,12 @@ It is simpler than the presets, and less careful. Measured as in the preset tabl
 
 | Policy | Wasted sends per turn end | Finished sentence: reply after the last word, median | p90 | Pauses the user went on after that got a commit |
 |---|---|---|---|---|
-| `threshold`, 0.5 (default) | 0.66 | 0.24 s | 0.67 s | 46% |
-| `threshold`, 0.6 | 0.48 | 0.24 s | 2.92 s | 34% |
-| `threshold`, 0.7 | 0.29 | 0.26 s | 3.00 s | 20% |
-| `balanced` preset, for comparison | 0.47 | 0.52 s | 1.72 s | 24% |
+| `threshold`, 0.5 (default) | 0.67 | 0.26 s | 0.64 s | 48% |
+| `threshold`, 0.6 | 0.48 | 0.26 s | 3.00 s | 34% |
+| `threshold`, 0.7 | 0.27 | 0.32 s | 3.00 s | 19% |
+| `balanced` preset, for comparison | 0.44 | 0.82 s | 2.75 s | 20% |
 
-At 0.5 it behaves much like `instant`. A higher threshold cuts in less, but more finished sentences wait for the 3 s cap (17% at 0.7), because one probability cannot tell a slow but certain ending from an unfinished thought; the presets also read the kind of pause and the silence so far. Use it when you want a single, explainable switch or the decision that was benchmarked; otherwise use a preset. On the command line: `python vesperasr.py models speech.wav --threshold 0.5`.
+At 0.5 it behaves much like `instant`, cutting in somewhat more. A higher threshold cuts in less, but more finished sentences wait for the 3 s cap (17% at 0.7), because one probability cannot tell a slow but certain ending from an unfinished thought; the presets also read the kind of pause and the silence so far. Use it when you want a single, explainable switch or the decision that was benchmarked; otherwise use a preset. On the command line: `python vesperasr.py models speech.wav --threshold 0.5`.
 
 ## Use it in your own project
 
@@ -408,7 +408,7 @@ Measured on held-out sessions (OtoSpeech and Open Yap) with the int8 models; the
 
 The figure at the top times the whole runtime on a narrower set of cases (complete sentences the partner answered, and mid-thought pauses), so its numbers differ from these.
 
-On a 133 s recording of one person talking to a voice agent (our own demo call, nothing staged), `balanced` never committed or started talking inside a pause or a word, including through a 2 s silence after an "uh". Finished sentences were committed about 0.3 to 0.9 s after the last word. A lone, ambiguous "yeah" took longer, 1.9 s.
+On a 133 s recording of one person talking to a voice agent (our own demo call, nothing staged), `balanced` never committed or started talking inside a pause or a word, including through a 2 s silence after an "uh". Finished sentences were committed about 0.2 to 0.9 s after the last word. A lone, ambiguous "yeah" took longer, 1.8 s.
 
 Caveats: the pause readings and the wait targets were labelled by language models from the words (training only), and checked on English held-out audio only; these sessions are two-party conversations, so single-speaker dictation may sit elsewhere on the curve.
 
@@ -439,7 +439,7 @@ The first two rows use the product's own definition only. The third adds the "us
 
 ### Barge-in
 
-Interruption stops on held-out overlaps (stop at the first frame with the output over the threshold, user voiced 0.16 s): the threshold 0.92 stops talking wrongly on 0.7% of overlaps that were not take-overs while catching 37% of real take-overs within 1.5 s, median 0.42 s after the onset.
+Interruption stops on held-out overlaps (stop at the first frame with the output over the threshold, user voiced 0.16 s): the threshold 0.92 stops talking wrongly on 0.8% of overlaps that were not take-overs while catching 38% of real take-overs within 1.5 s, median 0.44 s after the onset.
 
 ## Precision
 

@@ -108,7 +108,7 @@ class BranchTurn(BatchedTurn):
         ev = self._lin(hn, "out.ev") + F.pad(self.rule * stf[None][:, :, [4, 9]], (2, 0))
         trunk = (ev, self._lin(hn, "out.aux"), self._lin(hn, "out.wtc"), self._lin(hn, "out.dec"))
         b = self._branch_heads(self._ln(g, "br.nf"))
-        b["risk"] = 1 - torch.sigmoid(trunk[2][..., 11:12]).mean(0)          # the trunk's chance the user speaks again within 3 s
+        b["risk"] = torch.sigmoid(trunk[2][..., 11:12]).mean(0)          # the trunk's chance the user speaks again within 3 s
         return trunk, b
 
     def _branch_heads(self, g):
@@ -203,7 +203,7 @@ class GraphBranchTurn(BranchTurn):
         ev = self._lin(hn, "out.ev") + F.pad(self.rule * stf[None][:, :, 4:10:5], (2, 0))
         trunk = (ev, self._lin(hn, "out.aux"), self._lin(hn, "out.wtc"), self._lin(hn, "out.dec"))
         b = self._branch_heads(self._ln(g, "br.nf"))
-        b["risk"] = 1 - torch.sigmoid(trunk[2][..., 11:12]).mean(0)
+        b["risk"] = torch.sigmoid(trunk[2][..., 11:12]).mean(0)
         return trunk, b
 
     def _capture(self, st, n, mel, vad, stf, nem):

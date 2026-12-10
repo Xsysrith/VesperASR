@@ -543,7 +543,7 @@ class Turn:
     def step(self, mel_u8, vad_u8, stf, nem, state):
         """mel_u8 (2,n,80) uint8, vad_u8 (n,2) uint8, stf (n,10), nem (n,1026) ->
         hazards (n,4) [EOT user, EOT agent, INT user, INT agent] (the user's two from the decision branch), acts (n,16),
-        sig (n,8) the numbers the send policy reads (vesper_turn_branch.SIGNALS), why (n,4) [finished, finished then added more, mid-thought, trailed off]"""
+        sig (n,11) the numbers the send policy reads (vesper_turn_branch.SIGNALS), why (n,4) [finished, finished then added more, mid-thought, trailed off]"""
         import torch
         a = (torch.from_numpy(mel_u8.astype(np.float32)), torch.from_numpy(vad_u8.astype(np.float32) / 255.0),
              torch.from_numpy(stf.astype(np.float32)), torch.from_numpy(nem.astype(np.float32)))
@@ -1093,7 +1093,7 @@ class Stream:
         if self.fast and not ready and not speech and self.last_voiced >= 0 and self.policy.would_send(sig):
             pr = self.user.bb.probe(t_s); self.probes += 1
             ready = pr is not None and pr.covers >= (self.last_voiced + 1) * FR + self.margin - 1e-9
-        now_on = sig is not None and float(sig[9]) > self.rt.scorer.theta          # the branch reads "the user is still talking" (counts the silence the policy was fitted on)
+        now_on = sig is not None and float(sig[9]) > self.rt.scorer.theta          # the branch reads "the user is still talking"
         d = self.policy.step(sig, now_on or (speech and not (self.policy.sent and self.voiced < RESUME_FRAMES)), ready)   # the voice detector also holds everything back while it hears speech; right after a send a blip of it (breath, click) is not the user going on; words from the ASR still are
         risk = self.policy.risk; self.risk.append(risk)
         if d.action == "cancel" and self._live:

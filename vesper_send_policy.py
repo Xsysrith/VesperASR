@@ -1,7 +1,6 @@
 """When to give the user's words to the LLM and when to start talking, from the decision branch's own outputs.
 
-Silence is counted from the branch's speaking-now output (it reads "still talking" at or above 0.7), so the count starts about when the
-user stopped, not when a voice detector notices. Two stages for every pause:
+Silence is counted while both the branch's speaking-now output (below 0.7) and the voice detector read quiet. Two stages for every pause:
 
   send     hand the words to the LLM. A small network turns the branch's outputs and the silence so far into a per-frame chance of sending
            for a given price of waiting; the send fires once the chance accumulated since the pause began reaches the preset's threshold.
@@ -51,7 +50,7 @@ def _run(net, x):
 
 
 class SendScorer:
-    """the networks of one policy bundle (what 540_export_policy.py saved): the reply networks shared by all presets and each preset's hand-off networks"""
+    """the networks of one policy bundle (vespersend.pt): the commit networks shared by all presets and each preset's send networks"""
     def __init__(self, bundle):
         self.names = tuple(bundle["names"]); self.theta = float(bundle["theta"]); self.floor_quiet = int(bundle["floor_quiet"])
         self.presets = {k: dict(v) for k, v in bundle["presets"].items()}
