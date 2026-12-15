@@ -5,7 +5,7 @@
 ### A new model: VesperASR-Adaptive-EOU
 The turn model is new (model files 1.0.2). The previous model, VesperASR-0.7B-EOU (model files 1.0.1), stays available with release 1.0.2.
 
-- **Better turn detection.** TurnBench v2 dev AUC at +200 ms: end of turn 0.864 (VesperASR-0.7B-EOU: 0.815), interruption 0.832 (VesperASR-0.7B-EOU: 0.807).
+- **Better turn detection.** TurnBench v2 hidden test AUC at +200 ms: end of turn 0.872 (VesperASR-0.7B-EOU: 0.823), interruption 0.831 (0.801), 6th of 16 on both on 15 December 2026. Dev: 0.864 / 0.832 (0.815 / 0.807).
 - Trained partly on audio passed through a simulated phone line, recognizer included. VesperASR-0.7B-EOU had no such augmentation.
 - **A fifth of the size.** One 20M-parameter network replaces a 98M ensemble, and it looks into the audio the recognizer has not finished yet.
 - **Words reach your LLM much sooner:** a median 0.33 to 0.37 s after a finished sentence, against 0.43 to 1.27 s for VesperASR-0.7B-EOU. The price is extra LLM calls (0.8 to 1.6 per turn end, by preset; see [Early sends](README.md#early-sends)); `send_now=0` turns early sends off.

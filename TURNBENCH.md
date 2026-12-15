@@ -8,6 +8,7 @@
 |---|---|---|
 | Model | VesperASR-0.7B-EOU | VesperASR-Adaptive-EOU |
 | Heads on top of Nemotron | 98M, a four-member ensemble | 20M, one network |
+| Test AUC at +200 ms, end of turn / interruption | 0.823 / 0.801 | **0.872 / 0.831** |
 | Dev AUC at +200 ms, end of turn / interruption | 0.815 / 0.807 | **0.864 / 0.832** |
 | Words to the LLM after a finished sentence, median (`balanced`) | 0.49 s | 0.33 s |
 
@@ -26,7 +27,14 @@
 | End of turn | 0.833 | **0.864** | 0.866 | 0.795 | 0.306 |
 | Interruption | 0.702 | **0.832** | 0.911 | 0.774 | 0.282 |
 
-Hidden test scores are computed by the TurnBench team and are added here once the entry is scored. The first entry, VesperASR-0.7B-EOU (model files 1.0.1), scored 0.823 / 0.801 on test at +200 ms: 3rd and 4th of 13 entries on 8 December 2026, and 5th and 6th of 15 at the latest check, 14 December 2026, after newer entries from others.
+**Hidden test set**, scored by the TurnBench team at our declared thresholds (EOT 0.306, INT 0.282); 15 December 2026. They reproduced the dev numbers above exactly.
+
+| Task | Rank | AUC +0 ms | **AUC +200 ms** | AUC +500 ms | Balanced accuracy at +200 ms |
+|---|---|---|---|---|---|
+| End of turn | **6th of 16** | 0.824 | **0.872** | 0.875 | 0.801 (953 shifts, 1,101 holds) |
+| Interruption | **6th of 16** | 0.682 | **0.831** | 0.917 | 0.752 (735 interruptions, 11,719 backchannels) |
+
+The first entry, VesperASR-0.7B-EOU (model files 1.0.1), scored 0.823 / 0.801 on test at +200 ms (3rd and 4th of 13 on 8 December 2026). Ranks depend on which entries exist on the day, and more were added in between.
 
 ## What the model sees
 

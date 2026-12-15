@@ -6,7 +6,7 @@
 
 <p>Streaming transcription, turn timing, barge-in and whisper detection.<br>Your audio in, events out: bring your own LLM and TTS.</p>
 
-<img alt="release v1.0.3" src="https://img.shields.io/badge/release-v1.0.3-2f6feb"> <a href="#turnbench-v2-leaderboard"><img alt="TurnBench v2 hidden test set, first entry, 8 December 2026: AUC 0.823 end of turn, 0.801 interruption" src="https://img.shields.io/badge/TurnBench%20v2%20test%2C%20first%20entry%2C%208%20Dec%202026-0.823%20end%20of%20turn%20%C2%B7%200.801%20interruption-2f6feb"></a> <img alt="python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab"> <a href="#licences"><img alt="licence: MIT code, OpenMDW-1.1 backbone" src="https://img.shields.io/badge/licence-MIT%20code%20%C2%B7%20OpenMDW--1.1%20backbone-555555"></a> <img alt="runs on CPU and NVIDIA GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%C2%B7%20NVIDIA%20GPU-555555"> <img alt="user audio only" src="https://img.shields.io/badge/input-user%20audio%20only-555555"> <img alt="int8 heads" src="https://img.shields.io/badge/heads-int8-555555"> <a href="https://huggingface.co/Xsysrith/VesperASR"><img alt="Hugging Face: Xsysrith/VesperASR" src="https://img.shields.io/badge/Hugging%20Face-Xsysrith%2FVesperASR-ffd21e"></a> <a href="https://discord.gg/g3FhBJSSV3"><img alt="Discord: Xsysrith Dev" src="assets/discord_badge.svg"></a>
+<img alt="release v1.0.3" src="https://img.shields.io/badge/release-v1.0.3-2f6feb"> <a href="#turnbench-v2-leaderboard"><img alt="TurnBench v2 hidden test set, 15 December 2026: AUC 0.872 end of turn, 0.831 interruption" src="https://img.shields.io/badge/TurnBench%20v2%20test%2C%2015%20Dec%202026-0.872%20end%20of%20turn%20%C2%B7%200.831%20interruption-2f6feb"></a> <img alt="python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab"> <a href="#licences"><img alt="licence: MIT code, OpenMDW-1.1 backbone" src="https://img.shields.io/badge/licence-MIT%20code%20%C2%B7%20OpenMDW--1.1%20backbone-555555"></a> <img alt="runs on CPU and NVIDIA GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%C2%B7%20NVIDIA%20GPU-555555"> <img alt="user audio only" src="https://img.shields.io/badge/input-user%20audio%20only-555555"> <img alt="int8 heads" src="https://img.shields.io/badge/heads-int8-555555"> <a href="https://huggingface.co/Xsysrith/VesperASR"><img alt="Hugging Face: Xsysrith/VesperASR" src="https://img.shields.io/badge/Hugging%20Face-Xsysrith%2FVesperASR-ffd21e"></a> <a href="https://discord.gg/g3FhBJSSV3"><img alt="Discord: Xsysrith Dev" src="assets/discord_badge.svg"></a>
 
 <p><a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#demo">Demo</a> · <a href="#choosing-a-preset">Presets</a> · <a href="#pipecat">Pipecat</a> · <a href="#whispers">Whispers</a> · <a href="#what-we-think-good-turn-detection-is">Our take</a> · <a href="#how-it-works">How it works</a> · <a href="#results">Results</a> · <a href="https://github.com/Xsysrith/VesperASR/releases">Releases</a></p>
 
@@ -54,7 +54,7 @@ Pauses whose words could go either way (500 where the speaker went on, 421 where
 
 Times run from the end of the last word; no reply by 3 s counts as 3 s. Real people started a median 1.15 s after it. Cases: held-out two-person English conversations, 749 finished sentences the partner answered and 600 mid-thought pauses; every system hears only the user. VesperASR is the runtime's own policy replayed over its recorded outputs with 33 ms of compute added. Sends are your words reaching your LLM, which nobody hears; other systems decide once, so their send is their reply; their settings were picked on other held-out sessions. VAP-2 was trained partly on one of the two corpora (Open Yap).
 
-Development-set benchmark (TurnBench v2 dev, AUC at +200 ms): 0.864 end of turn, 0.832 interruption, see [Results](#dev-set-benchmark) and the [write-up](TURNBENCH.md).
+TurnBench v2 hidden test set (AUC at +200 ms): 0.872 end of turn, 0.831 interruption, 6th of 16 entries on both tasks; see [Results](#turnbench-v2-leaderboard) and the [write-up](TURNBENCH.md).
 
 </details>
 
@@ -184,7 +184,7 @@ for ev in stream.finish():                            # at the end of the stream
 
 ## Choosing a preset
 
-Every pause gets two decisions. **Send** hands the words to your LLM; **Commit** says start talking. Both fire on the first silent frame where small networks, reading VesperTurn's outputs and the silence so far, have gathered enough confidence, and neither can fire before 0.16 s of silence or after 3 s. Silence is counted while both VesperTurn's "still talking" output and the voice detector read quiet.
+Every pause gets two decisions. **Send** hands the words to your LLM; **Commit** says start talking. Each fires on the first silent frame where small networks, reading VesperTurn's outputs and the silence so far, are confident enough. There is no fixed wait: nothing fires in the first 0.16 s of a pause, and both fire by 3 s at the latest. Silence is counted while both VesperTurn's "still talking" output and the voice detector read quiet.
 
 - words go **early**: at the first moment a send is possible, a small model judges whether the pause reads as unfinished. Unless it clearly does, the words are sent at once, since a send is never heard. `send_now=0` turns this off (fewer wasted calls, later sends);
 - otherwise the **send** network decides. It is trained on the consequence: a send before a pause ends costs a wasted LLM call, a send after a real end costs the wait, at the price the preset asks for;
@@ -237,7 +237,7 @@ stream = rt.stream(policy="threshold")                     # eot_threshold=0.5
 stream = rt.stream(policy="threshold", eot_threshold=0.7)  # waits for more certainty
 ```
 
-The turn is complete at the first moment of silence where the end-of-turn probability, the number the TurnBench score ranks, reaches `eot_threshold`. There is no fixed wait: the first check is 0.16 s into a silence, it repeats every 20 ms while the stream holds, and 3 s of silence completes the turn regardless. `Send` and `Commit` come together, and a turn the user goes on after is cancelled as usual.
+The turn is complete at the first silent frame, 0.16 s into a pause or later, where the end-of-turn probability (the number the TurnBench score ranks) reaches `eot_threshold`; 3 s of silence completes it regardless. `Send` and `Commit` come together, and a turn the user goes on after is cancelled as usual.
 
 To make the decision yourself, read the probability directly: every stream, with a preset or a threshold, reports it each 20 ms as `stream.hazards[-1][0]`.
 
@@ -437,14 +437,14 @@ The labels behind the wait targets come from language models, the held-out audio
 
 ### TurnBench v2 leaderboard
 
-Our first entry, VesperASR-0.7B-EOU (model files 1.0.1, not the current model), on the [TurnBench v2](https://turnbench.sesame.com) hidden test set, scored by the TurnBench team at our declared thresholds. Rank is by AUC at +200 ms. On 8 December 2026 it was 3rd (end of turn) and 4th (interruption) of 13 entries. At the latest check, 14 December 2026, newer entries from others had moved it to 5th and 6th of 15.
+VesperASR-Adaptive-EOU (model files 1.0.2), our second entry, on the [TurnBench v2](https://turnbench.sesame.com) hidden test set, scored by the TurnBench team at our declared thresholds. Rank is by AUC at +200 ms.
 
-| Task | Rank, 8 Dec 2026 | AUC +0 ms | **AUC +200 ms** | AUC +500 ms | Balanced accuracy at +200 ms |
+| Task | Rank, 15 Dec 2026 | AUC +0 ms | **AUC +200 ms** | AUC +500 ms | Balanced accuracy at +200 ms |
 |---|---|---|---|---|---|
-| End of turn | **3rd of 13** | 0.781 | **0.823** | 0.840 | 0.749 |
-| Interruption | **4th of 13** | 0.597 | **0.801** | 0.892 | 0.738 |
+| End of turn | **6th of 16** | 0.824 | **0.872** | 0.875 | 0.801 |
+| Interruption | **6th of 16** | 0.682 | **0.831** | 0.917 | 0.752 |
 
-The current model (files 1.0.2) has not been scored on the test set. How its files are made, and what it hears, is in [TURNBENCH.md](TURNBENCH.md).
+The first entry, VesperASR-0.7B-EOU (model files 1.0.1), scored 0.823 and 0.801 at +200 ms (3rd and 4th of 13 on 8 December 2026). The new model is 0.049 higher on end of turn and 0.030 higher on interruption, with a fifth of the head parameters. Ranks depend on which entries exist on the day, and more were added in between. How the files are made, and what the model hears, is in [TURNBENCH.md](TURNBENCH.md).
 
 ### Dev-set benchmark
 
@@ -473,7 +473,7 @@ The new model's leads over VAP-2 are small: 0.007 and 0.009 at +200 ms, 0.019 an
 
 ### Barge-in
 
-Interruption stops on held-out overlaps (stop at the first frame with the output over the threshold, user voiced 0.16 s): the threshold 0.954 stops talking wrongly on 0.9% of overlaps that were not take-overs while catching 40% of real take-overs within 1.5 s, median 0.38 s after the onset (1.0.2 model, same overlaps: 0.8%, 38%, 0.44 s).
+Interruption stops on held-out overlaps (stop at the first frame with the output over the threshold, user voiced 0.16 s): the threshold 0.954 stops talking wrongly on 0.9% of overlaps that were not take-overs while catching 40% of real take-overs within 1.5 s, median 0.38 s after the onset.
 
 ## Precision
 
