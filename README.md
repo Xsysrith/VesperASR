@@ -437,7 +437,7 @@ The labels behind the wait targets come from language models, the held-out audio
 
 ### TurnBench v2 leaderboard
 
-The first entry (model files 1.0.1) on the [TurnBench v2](https://turnbench.sesame.com) hidden test set, scored by the TurnBench team at our declared thresholds. Rank is by AUC at +200 ms: on 8 December 2026 it was 3rd (end of turn) and 4th (interruption) of 13 entries; entries added since put it 5th and 6th of 15 on 14 December 2026.
+Our first entry, VesperASR-0.7B-EOU (model files 1.0.1, not the current model), on the [TurnBench v2](https://turnbench.sesame.com) hidden test set, scored by the TurnBench team at our declared thresholds. Rank is by AUC at +200 ms. On 8 December 2026 it was 3rd (end of turn) and 4th (interruption) of 13 entries. At the latest check, 14 December 2026, newer entries from others had moved it to 5th and 6th of 15.
 
 | Task | Rank, 8 Dec 2026 | AUC +0 ms | **AUC +200 ms** | AUC +500 ms | Balanced accuracy at +200 ms |
 |---|---|---|---|---|---|

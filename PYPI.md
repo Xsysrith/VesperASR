@@ -24,7 +24,7 @@ for block in audio_blocks:             # float32, mono, 16 kHz
 
 It also works as a Pipecat speech-to-text service that makes the turn decisions (`pip install "vesperasr[pipecat]"`).
 
-On the TurnBench v2 leaderboard (hidden test set, 8 December 2026) the first entry (model files 1.0.1) scored 0.823 AUC for end of turn and 0.801 for interruption at +200 ms: 3rd and 4th of 13 then, 5th and 6th of 15 on 14 December 2026. The interruption entry uses a benchmark readout described in the write-up.
+On the TurnBench v2 leaderboard (hidden test set) our first entry, VesperASR-0.7B-EOU (model files 1.0.1, not the current model), scored 0.823 AUC for end of turn and 0.801 for interruption at +200 ms: 3rd and 4th of 13 on 8 December 2026, and 5th and 6th of 15 at the latest check, 14 December 2026, after newer entries from others. The interruption entry uses a benchmark readout described in the write-up.
 
 Turn timing is trained and tested on two-person English conversations; other languages are untested.
 

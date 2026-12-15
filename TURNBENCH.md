@@ -26,7 +26,7 @@
 | End of turn | 0.833 | **0.864** | 0.866 | 0.795 | 0.306 |
 | Interruption | 0.702 | **0.832** | 0.911 | 0.774 | 0.282 |
 
-Hidden test scores are computed by the TurnBench team and are added here once the entry is scored. The first entry scored 0.823 / 0.801 on test at +200 ms (3rd and 4th of 13 on 8 December 2026; 5th and 6th of 15 on 14 December 2026).
+Hidden test scores are computed by the TurnBench team and are added here once the entry is scored. The first entry, VesperASR-0.7B-EOU (model files 1.0.1), scored 0.823 / 0.801 on test at +200 ms: 3rd and 4th of 13 entries on 8 December 2026, and 5th and 6th of 15 at the latest check, 14 December 2026, after newer entries from others.
 
 ## What the model sees
 
