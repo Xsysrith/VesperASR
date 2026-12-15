@@ -94,7 +94,7 @@ class VocalizationReader:
     def from_package(cls, path):
         """load vespervocalization_int8.pt (or an fp32 package of the same layout); packed int8 Linear weights are dequantized on load"""
         import torch
-        b = torch.load(Path(path), map_location="cpu", weights_only=False)
+        b = torch.load(Path(path), map_location="cpu", weights_only=True)
         if b.get("quantized"):
             sd = b["quantized_state_dict"]
             w = {n: sd[f"{n}._packed_params._packed_params"] for n in ("score", "attn")}

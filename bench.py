@@ -7,6 +7,7 @@ Streams the first N seconds of a 16 kHz mono recording in 280 ms blocks (what a 
   flush   time of finish(), the tail decode at the end of a stream
 """
 import sys, time
+from pathlib import Path
 import numpy as np, soundfile as sf
 import vesperasr as V
 
@@ -19,7 +20,8 @@ def main():
     if rate != 16000:
         sys.exit(f"{a[1]} is {rate} Hz: resample to 16 kHz first")
     x = x[:, 0][:int(16000 * float(opt("--seconds", 90)))]
-    rt = V.VesperASR(a[0], device="cuda" if "--gpu" in a else "cpu" if "--cpu" in a else "auto")
+    rt = V.VesperASR(a[0], device="cuda" if "--gpu" in a else "cpu" if "--cpu" in a else "auto",
+                     vocalization=any(Path(a[0]).rglob("vespervocalization_int8.pt")))
     s = rt.stream("instant"); blk, pr, ct = 4480, [], []
     for k in range(0, len(x), blk):
         t = time.perf_counter(); s.push(x[k:k + blk]); ct.append(time.perf_counter() - t)

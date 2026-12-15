@@ -6,7 +6,7 @@
 
 <p>Streaming transcription, turn timing, barge-in and whisper detection.<br>Your audio in, events out: bring your own LLM and TTS.</p>
 
-<img alt="release v1.0.2" src="https://img.shields.io/badge/release-v1.0.2-2f6feb"> <a href="#turnbench-v2-leaderboard"><img alt="TurnBench v2, 8 December 2026: 3rd of 13 end of turn, 4th of 13 interruption" src="https://img.shields.io/badge/TurnBench%20v2%2C%20Dec%202026-%233%20end%20of%20turn%20%C2%B7%20%234%20interruption-2f6feb"></a> <img alt="python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab"> <a href="#licences"><img alt="licence: MIT code, OpenMDW-1.1 backbone" src="https://img.shields.io/badge/licence-MIT%20code%20%C2%B7%20OpenMDW--1.1%20backbone-555555"></a> <img alt="runs on CPU and NVIDIA GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%C2%B7%20NVIDIA%20GPU-555555"> <img alt="user audio only" src="https://img.shields.io/badge/input-user%20audio%20only-555555"> <img alt="int8 heads" src="https://img.shields.io/badge/heads-int8-555555"> <a href="https://huggingface.co/Xsysrith/VesperASR"><img alt="Hugging Face: Xsysrith/VesperASR" src="https://img.shields.io/badge/Hugging%20Face-Xsysrith%2FVesperASR-ffd21e"></a> <a href="https://discord.gg/g3FhBJSSV3"><img alt="Discord: Xsysrith Dev" src="assets/discord_badge.svg"></a>
+<img alt="release v1.0.3" src="https://img.shields.io/badge/release-v1.0.3-2f6feb"> <a href="#turnbench-v2-leaderboard"><img alt="TurnBench v2 hidden test set, first entry, 8 December 2026: AUC 0.823 end of turn, 0.801 interruption" src="https://img.shields.io/badge/TurnBench%20v2%20test%2C%20first%20entry%2C%208%20Dec%202026-0.823%20end%20of%20turn%20%C2%B7%200.801%20interruption-2f6feb"></a> <img alt="python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab"> <a href="#licences"><img alt="licence: MIT code, OpenMDW-1.1 backbone" src="https://img.shields.io/badge/licence-MIT%20code%20%C2%B7%20OpenMDW--1.1%20backbone-555555"></a> <img alt="runs on CPU and NVIDIA GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%C2%B7%20NVIDIA%20GPU-555555"> <img alt="user audio only" src="https://img.shields.io/badge/input-user%20audio%20only-555555"> <img alt="int8 heads" src="https://img.shields.io/badge/heads-int8-555555"> <a href="https://huggingface.co/Xsysrith/VesperASR"><img alt="Hugging Face: Xsysrith/VesperASR" src="https://img.shields.io/badge/Hugging%20Face-Xsysrith%2FVesperASR-ffd21e"></a> <a href="https://discord.gg/g3FhBJSSV3"><img alt="Discord: Xsysrith Dev" src="assets/discord_badge.svg"></a>
 
 <p><a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#demo">Demo</a> · <a href="#choosing-a-preset">Presets</a> · <a href="#pipecat">Pipecat</a> · <a href="#whispers">Whispers</a> · <a href="#what-we-think-good-turn-detection-is">Our take</a> · <a href="#how-it-works">How it works</a> · <a href="#results">Results</a> · <a href="https://github.com/Xsysrith/VesperASR/releases">Releases</a></p>
 
@@ -16,65 +16,70 @@
 
 **A streaming speech recognizer that tells your voice agent when to answer.** One `push` call handles voice activity, transcription, turn ends and barge-ins, and even tells you when the user is whispering. Add your LLM and streaming TTS and you have a voice agent: no fixed silence timer, nothing to stitch together. No stack of separate models: one recognizer and a few small heads.
 
-**Model:** VesperASR-0.7B-EOU, 0.74B parameters in all: [NVIDIA Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (frozen, 638M) plus 98M of VesperASR heads. EOU stands for end of utterance.
+**Model:** VesperASR-Adaptive-EOU, 0.66B parameters in all: [NVIDIA Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (frozen, 638M) plus 20M of VesperASR heads. EOU stands for end of utterance; adaptive, because the wait is not a fixed timer: it changes with what you said, how you said it and how the turn has gone.
 
 
-<img alt="VesperASR model card. Quick when you have finished, patient when you haven't: no set wait, it decides each time from what you said and how you said it. After a finished sentence, words sent to the LLM before the real person started speaking: balanced 74%, re-tuned Smart Turn 42%, 0.7 s silence timer 64%. Leaves you waiting (finished, no reply 2 s later): balanced 6.5%, re-tuned Smart Turn 39%, 0.7 s silence timer 1.5%. Starts talking on a mid-thought pause: balanced 2.5%, re-tuned Smart Turn 1.8%, 0.7 s silence timer 21%. 3.6x faster than real time on an Intel i7-12700F CPU, 12.5x on an NVIDIA RTX 5070 GPU. Full table below." src="assets/send_policy_light.png#gh-light-mode-only">
-<img alt="VesperASR model card. Quick when you have finished, patient when you haven't: no set wait, it decides each time from what you said and how you said it. After a finished sentence, words sent to the LLM before the real person started speaking: balanced 74%, re-tuned Smart Turn 42%, 0.7 s silence timer 64%. Leaves you waiting (finished, no reply 2 s later): balanced 6.5%, re-tuned Smart Turn 39%, 0.7 s silence timer 1.5%. Starts talking on a mid-thought pause: balanced 2.5%, re-tuned Smart Turn 1.8%, 0.7 s silence timer 21%. 3.6x faster than real time on an Intel i7-12700F CPU, 12.5x on an NVIDIA RTX 5070 GPU. Full table below." src="assets/send_policy_dark.png#gh-dark-mode-only">
+<img alt="VesperASR: quick when you're done, patient when you're not. On 749 finished sentences and 600 mid-thought pauses, balanced sends your words a median 0.33 s after you finish, may start talking at 0.83 s and cuts in on 3.0% of mid-thought pauses; re-tuned Smart Turn 1.57 s and 5.5%; a 0.7 s silence timer 0.83 s and 21%. Full table below." src="assets/hero_light.png#gh-light-mode-only">
+<img alt="VesperASR: quick when you're done, patient when you're not. On 749 finished sentences and 600 mid-thought pauses, balanced sends your words a median 0.33 s after you finish, may start talking at 0.83 s and cuts in on 3.0% of mid-thought pauses; re-tuned Smart Turn 1.57 s and 5.5%; a 0.7 s silence timer 0.83 s and 21%. Full table below." src="assets/hero_dark.png#gh-dark-mode-only">
 
 <details>
 <summary>The figure above as text</summary>
 
-Quick when you have finished, patient when you haven't: transcript, turn end, barge-in and whispers in one pass.
-
-| System | Test 1, finished sentence: sent before the person spoke (of 749) | Typical send (median) | Middle half | Left waiting: no reply by 2 s | No reply by 3 s | Test 2, mid-thought pause: starts talking (of 600) |
+| System | Sends your words: median | Starts talking: median | average | slowest 1 in 10 | Still waiting after 2 s | Cuts in on a mid-thought pause |
 |---|---|---|---|---|---|---|
-| A real person (reference, voice starts) | - | 1.15 s | 0.70 to 1.74 s | - | none (by selection) | not measured |
-| VesperASR, instant | 83% | 0.42 s | 0.30 s to 0.68 s | 1.5% | 0.7% | 12% |
-| VesperASR, snappy | 79% | 0.44 s | 0.32 s to 0.98 s | 1.9% | 0.8% | 7.2% |
-| VesperASR, balanced (default) | 74% | 0.48 s | 0.36 s to 1.08 s | 6.5% | 2.0% | 2.5% |
-| VesperASR, careful | 68% | 0.88 s | 0.42 s to 1.24 s | 20% | 6.1% | 0.8% |
-| VesperASR, patient | 50% | 1.26 s | 0.64 s to 1.68 s | 46% | 14% | 0.2% |
-| Smart Turn v3.2, default settings | 41% | over 3 s | 0.37 s to 3.00 s | 55% | 55% | 5.0% |
-| Smart Turn v3.2, re-tuned | 42% | 0.90 s | 0.80 s to 2.66 s | 39% | 7.2% | 1.8% |
-| fixed silence timer (Silero VAD), 0.1 s | 94% | 0.26 s | 0.19 s to 0.32 s | 0.1% | 0.0% | 83% |
-| fixed silence timer (Silero VAD), 0.7 s | 64% | 0.83 s | 0.80 s to 0.90 s | 1.5% | 0.7% | 21% |
-| fixed silence timer (Silero VAD), 2 s | 14% | 2.14 s | 2.11 s to 2.21 s | 99% | 6.0% | 0.3% |
+| VesperASR, instant | 0.33 s | 0.37 s | 0.46 s | 0.91 s | 1.1% | 14% |
+| VesperASR, snappy | 0.33 s | 0.41 s | 0.56 s | 1.11 s | 1.7% | 8.2% |
+| VesperASR, balanced (default) | 0.33 s | 0.83 s | 0.97 s | 1.89 s | 8.3% | 3.0% |
+| VesperASR, careful | 0.37 s | 1.19 s | 1.35 s | 2.68 s | 23% | 1.0% |
+| VesperASR, patient | 0.33 s | 1.73 s | 1.76 s | over 3 s | 40% | 0.7% |
+| VesperASR 1.0.2, balanced (previous release) | 0.49 s | 0.99 s | 1.04 s | 1.75 s | 6.7% | 2.5% |
+| Smart Turn v3.2, re-tuned | 1.57 s | 1.57 s | 1.28 s | 1.82 s | 7.3% | 5.5% |
+| Smart Turn v3.2, default settings | over 3 s | over 3 s | 1.82 s | over 3 s | 55% | 5.0% |
+| VAP-2, re-tuned (user audio only) | 0.39 s | 0.39 s | 0.78 s | 2.54 s | 13% | 5.3% |
+| silence timer, 0.1 s | 0.26 s | 0.26 s | 0.28 s | 0.42 s | <1% | 83% |
+| silence timer, 0.7 s | 0.83 s | 0.83 s | 0.90 s | 1.06 s | 1.5% | 21% |
+| silence timer, 2 s | 2.14 s | 2.14 s | 2.23 s | 2.53 s | 99% | <1% |
+| a real person, same moments | | 1.15 s | | 2.33 s | 18% | |
 
-The point: there is no set wait; VesperASR decides each time from what you said and how you said it. Balanced sends a finished sentence to the LLM a median 0.48 s after the last word, and starts talking on a mid-thought pause 2.5% of the time, against 21% for a 0.7 s timer.
+Pauses whose words could go either way (500 where the speaker went on, 421 where they had stopped):
 
-How to read it: a system's time is when your words go to the LLM, which still has to produce an answer and a voice; a person's time is when their voice starts. For VesperASR, Test 1 is the **send** (a send inside a pause is cancelled if the person goes on) and Test 2 counts the **commit**, the moment it would start talking. The other systems decide once, so their send is their reply. Half of the real people started 0.7 to 1.7 s after the last word. A person had already judged you finished before they spoke, so that is the latest a send should go out, not a target.
+| System | Went on: cut in | Had stopped: answered after (median) | Still silent at 3 s |
+|---|---|---|---|
+| VesperASR, balanced | 12% | 1.08 s | 1.7% |
+| Smart Turn v3.2, re-tuned | 22% | 1.48 s | 1.9% |
+| Smart Turn v3.2, default settings | 22% | 2.48 s | 50% |
+| VAP-2, re-tuned (user audio only) | 24% | 0.46 s | 4.8% |
+| silence timer, 0.7 s | 37% | 0.88 s | 0.7% |
+| silence timer, 2 s | 5.0% | 2.18 s | 7.6% |
 
-Cases: held-out two-person English conversations; every system hears only the user. Finished: a complete sentence the partner answered within 3 s. Pause: 0.5 to 3 s of silence after unfinished words, after which the speaker carried on. Time runs from the end of the last word; no reply by 3 s counts as 3 s in the medians. Re-tuned: settings picked on other held-out sessions. VesperASR is the real runtime replayed over the audio, with a measured 16 ms of compute added to every send. Smart Turn is asked once per pause: "done" sends after a short wait, "not done" waits out its 3 s timeout (2.5 s re-tuned).
+Times run from the end of the last word; no reply by 3 s counts as 3 s. Real people started a median 1.15 s after it. Cases: held-out two-person English conversations, 749 finished sentences the partner answered and 600 mid-thought pauses; every system hears only the user. VesperASR is the runtime's own policy replayed over its recorded outputs with 33 ms of compute added. Sends are your words reaching your LLM, which nobody hears; other systems decide once, so their send is their reply; their settings were picked on other held-out sessions. VAP-2 was trained partly on one of the two corpora (Open Yap).
 
-Development-set benchmark (TurnBench v2 dev, AUC at +200 ms): 0.815 end of turn, 0.738 interruption (0.807 with the benchmark readout), see [Results](#dev-set-benchmark) and the [write-up](TURNBENCH.md).
+Development-set benchmark (TurnBench v2 dev, AUC at +200 ms): 0.864 end of turn, 0.832 interruption, see [Results](#dev-set-benchmark) and the [write-up](TURNBENCH.md).
 
 </details>
 
 ## What we think good turn detection is
 
-**The goal.** The fastest reply that is least likely to cut you off, judged for each moment. The wait is not one fixed time and not a yes or no: it depends on what was said, how it was said and how the turn has gone so far. After a clearly finished sentence, reply almost at once. After an unfinished one, wait longer. For someone who keeps losing their thread, wait a little longer even on a sentence that sounds complete, though not for long. Faster is usually better, but only as far as it stays polite. Do not waste LLM and TTS calls on guesses that get dropped.
+We started from what a good listener does. When you finish a sentence, they answer almost at once. When you stop halfway through a thought, they give you room. If you have been losing your thread, they hang on a little longer even after something that sounds complete. So the wait is not a fixed time: it depends on what you said, how you said it and how the turn has gone, and the aim is the shortest wait that is still unlikely to cut you off.
 
-**Why not just forecast who speaks next?** A forecast learns what people did: an average over everyone, hesitations, distraction and each moment's own motives included. That is a different question from the shortest wait a considerate listener would take, one that neither leaves you hanging nor cuts you off and reads as judgement. Acted on directly, it errs towards waiting: in an early test on our held-out conversations, replying once the forecast risk was low enough caught much of when people were done but waited long on turn ends it was unsure about (about 1.6 s on average at a 10% cut-in rate, the slowest tenth held at the 3 s cap).
+The obvious route is to predict who speaks next and act on it. But recorded conversations show what people did, hesitations and distractions included, not how long a considerate listener needed to wait. In an early test on our held-out conversations, replying once the forecast risk was low enough caught many finished turns quickly but waited long on the ones it was unsure about (about 1.6 s on average at a 10% cut-in rate, the slowest tenth held at the 3 s cap).
 
-**So the wait has to be shaped.** The forecast is an input. The target is the shortest wait a respectful listener would take. We start from the real outcome of each pause in recorded conversations, then nudge the wait using a language model's judgement of whether a considerate listener would have waited less or more at that pause. That is a design choice, not a measured human preference, and it matters as much as the aim.
+So the forecast became an input, and the wait is shaped on top of it. We begin with what really happened after each pause, then have a language model judge whether a considerate listener would have waited less or longer there. That judgement matters as much as the aim itself. The aim alone does not say how long that wait should be; these ratings decide it, pause by pause. They are our design choice, not a measured human preference.
 
-**Why there are presets.** The figure above is an offline replay of two-person English conversations, so it cannot show how a live listener reacts to a different reply time. Your voice, your LLM's speed and your users all change what feels right: try the presets (see [Choosing a preset](#choosing-a-preset)) and keep the one that feels most natural.
+Time is not the only cost. An agent can prepare a reply before it is sure, as long as nobody hears it and few LLM and TTS calls are thrown away. That is why there are two decisions: your words are sent early, the voice starts when the wait is over, and going on cancels both. What feels right also depends on your voice, your LLM's speed and your users, so there are [presets](#choosing-a-preset): try them and keep the one that feels most natural.
 
-**What a real pipeline has.** The user's audio, the transcript and when its own voice is playing. There is no human on a second channel: the other party is a synthetic voice with different intonation, latency and intent, and its start is the agent's own decision.
+All of this has to work with what a voice agent actually has: the user's audio, the transcript and when its own voice is playing. The other party is a synthetic voice with its own intonation, delays and intent, and when it starts is the agent's own decision, so there is no second person to listen to. Heard live on the user's audio alone, VesperASR scores highest of the systems we could run that way, a little ahead of VAP-2 ([comparison](#dev-set-benchmark)).
 
-**Where TurnBench v2 agrees.** It scores causal per-frame probabilities at hidden decision points that treat positives and negatives alike, which fixes v1, where simple voice-activity rules could rank near the top.
-
-**Where it doesn't.** It measures one decision, 200 ms after a pause, with AUC and balanced accuracy, and does not score how long an agent waits, patience on unfinished thoughts or wasted calls. It lets entries read both speakers' channels; its own notes say "in deployment that channel is the agent itself". On dev, how long speech goes on after the onset predicts its interruption labels better than our output does (0.807 with a readout that adds our user-is-speaking-now output, against 0.738; see [Results](#dev-set-benchmark)). That is odd, since our output was trained on labels an LLM gave from context and from the effect on the conversation. It may come from the benchmark's labelling style or its mix of recordings; we have not tested which. So we report it as a measure of one skill and do not tune for it.
+[TurnBench v2](https://turnbench.sesame.com) measures one part of this, and measures it well: causal probabilities at hidden decision points, 200 ms after a pause, treating positives and negatives alike. It does not measure what an agent does with those probabilities: how long you then wait, how much patience an unfinished thought gets and how many calls are wasted. That is what the send policy and its presets are for.
 
 ## Why use it
 
 | | A silence timer or VAD endpointer | VesperASR |
 |---|---|---|
-| **When it answers** | After a fixed quiet period, the same for "my number is five five five..." and "thanks, that's all" | Per frame, from what was said and how it sounded: a finished sentence is sent a median 0.42 s after the last word on `instant`, 0.48 s on `balanced` (test 1 above) |
+| **When it answers** | After a fixed quiet period, the same for "my number is five five five..." and "thanks, that's all" | Per frame, from what was said and how it sounded: a finished sentence is sent a median 0.33 s after the last word on `balanced` (figures above) |
 | **Wrong guesses** | Cut people off, or wait too long to be safe | A premature send is cancelled and resent whole, and the reply is held back until the commit; you pick the trade with one preset |
 | **Barge-in** | Separate model, or guess from VAD | The same pass: `Interrupt` fires while the agent speaks, for a real interruption and not for a backchannel. Optional `Duck` / `Unduck` events lower and restore your TTS volume meanwhile |
-| **Whispers** | Not available | Each word carries a whisper score and the transcript has whisper segments |
+| **Whispers** | Not part of it | Each word carries a whisper score and the transcript has whisper segments |
 
 It sits on NVIDIA's Nemotron streaming ASR, frozen and unchanged, with small heads that read its encoder features.
 
@@ -115,28 +120,29 @@ python demo.py models                                             # try it: talk
 pytest -q test_policy.py test_runtime.py                          # optional smoke test (needs pytest)
 ```
 
-Python 3.10 or newer. The model files are on the Releases page and on [Hugging Face](https://huggingface.co/Xsysrith/VesperASR) (`get_models.py` fetches them from the release; `--cpu` skips the GPU-only encoder file, `--no-whisper` the optional whisper head); this repository holds the code, the Silero voice detector and the front-end assets. Keep all model files from the same release together: the runtime warns if their versions differ. The `.pt` files are PyTorch pickles, so load only files from the official release; `get_models.py` checks their SHA-256 sums.
+Python 3.10 or newer. The model files are on the Releases page and on [Hugging Face](https://huggingface.co/Xsysrith/VesperASR) (`get_models.py` fetches them from the release; `--cpu`, for a machine without an NVIDIA GPU, fetches the CPU encoder in place of the GPU files, `--no-whisper` the optional whisper head); this repository holds the code, the Silero voice detector and the front-end assets. Keep all model files from the same release together: the runtime warns if their versions differ. The `.pt` files are PyTorch pickles, so load only files from the official release; `get_models.py` checks their SHA-256 sums.
 
 | Release file | What it is |
 |---|---|
-| `encoder_taps_mixed_int8_fp16w.onnx` and `.data` | Nemotron streaming encoder, int8 with fp16 weights, with the tap outputs the heads read |
-| `encoder_taps_gpu.onnx` | Used on a GPU, ignored on a CPU: the same encoder graph rewritten (`make_gpu_encoder.py` regenerates it; needs the `onnx` package) so one 560 ms chunk runs as a single CUDA graph. It reads the weights of the file above, so keep the two in the same folder. If it is missing or fails its start-up check, the plain GPU encoder runs. `VESPER_NO_GRAPH=1` turns all CUDA graphs off |
+| `encoder_taps_mixed_int8_fp16w.onnx` and `.data` | Nemotron streaming encoder, int8 with fp16 weights, with the tap outputs the heads read; used on a GPU |
+| `encoder_taps_cpu.onnx` and `.data` | The same encoder with 8-bit weights, used on a CPU: faster and lighter at about the same word error rate (`make_cpu_encoder.py` regenerates it) |
+| `encoder_taps_gpu.onnx` | The same encoder arranged to run faster on a GPU; it reads the weights of the first file, so keep them together (`make_gpu_encoder.py` regenerates it) |
 | `decoder.int8.onnx`, `joiner.int8.onnx` | The ASR decoder and joiner |
-| `vesperturn_int8.pt` | VesperTurn head, four members (the trunk) |
-| `vesperturn_branch_int8.pt` | VesperTurn decision branch, four members, int8 |
-| `vespersend.pt` | The send policy: a send network per preset and one commit network shared by all presets, each averaged over three members (28,818 parameters in all) |
+| `vesperturn_int8.pt` | VesperTurn head, one network, int8 |
+| `turnbench_twoside_int8.pt` | Two small layers that only `turnbench_run.py` uses (`get_models.py --turnbench`) |
+| `vespersend.pt` | The send policy: a send network per preset, the commit network and backstop shared by all presets (57,902 parameters in all) |
 | `vespervocalization_int8.pt` | VesperVocalization head (optional, see [Whispers](#whispers)) |
 
 ## Demo
 
-Watch the 45-second video first: [VesperASR on YouTube](https://www.youtube.com/watch?v=iAGSRQjhzHE). To try it yourself:
+Watch the 45-second video first: [VesperASR on YouTube](https://www.youtube.com/watch?v=iAGSRQjhzHE). It was recorded with version 1.0.1; the idea is the same, and the current model is newer. To try it yourself:
 
 ```
 python demo.py models                  # live: talk or whisper into the microphone (Ctrl+C to stop)
 python demo.py models --wav file.wav   # a 16 kHz recording of your own, played in real time (--fast: unpaced)
 ```
 
-The demo runs the default `balanced` preset (send, then commit) against a simulated LLM and TTS with adjustable delays. It shows your words coloured by whisper score, how sure the model is that you are done and what it is waiting for, and the conversation: when each turn was sent, cut-ins, backchannels and how many calls were dropped silently.
+The demo talks to a simulated LLM and TTS with adjustable delays, on the `balanced` preset unless you pick another. It shows your words coloured by whisper score, how close the reply is to starting and what it is waiting for, and the conversation: when each turn was sent, cut-ins, backchannels and how many calls were dropped silently.
 
 Keys: `h` help, `p`/`P` cycle the presets, `w` whisper colour, Left/Right earlier turns, Esc back to live, `1`-`8` simulated delays, `c` clear, Ctrl+C quit. `python demo.py --help` lists the options. It needs the model files in `models/`, and `sounddevice` for the microphone.
 
@@ -178,53 +184,73 @@ for ev in stream.finish():                            # at the end of the stream
 
 ## Choosing a preset
 
-Every pause gets two decisions. **Send** hands the words to your LLM; **Commit** says start talking. Both fire on the first silent frame where a small network, reading the decision branch's outputs and the silence so far, has gathered enough confidence, and neither can fire before 0.16 s of silence or after 3 s. Silence is counted while both the branch's "still talking" output and the voice detector read quiet.
+Every pause gets two decisions. **Send** hands the words to your LLM; **Commit** says start talking. Both fire on the first silent frame where small networks, reading VesperTurn's outputs and the silence so far, have gathered enough confidence, and neither can fire before 0.16 s of silence or after 3 s. Silence is counted while both VesperTurn's "still talking" output and the voice detector read quiet.
 
-- the **send** network is trained on the consequence: a send before a pause ends costs a wasted LLM call, a send after a real end costs the wait, at the price the preset asks for;
+- words go **early**: at the first moment a send is possible, a small model judges whether the pause reads as unfinished. Unless it clearly does, the words are sent at once, since a send is never heard. `send_now=0` turns this off (fewer wasted calls, later sends);
+- otherwise the **send** network decides. It is trained on the consequence: a send before a pause ends costs a wasted LLM call, a send after a real end costs the wait, at the price the preset asks for;
 - the **commit** network is trained on ratings of how long a considerate listener would wait at each pause (a short wait after a finished sentence, a longer one after a half-said thought), and a commit during a pause the user then continues costs more where the rating says that wait was too early;
+- a small **backstop** beside it estimates whether you are going to go on, and also commits when that chance is low enough. It mostly shortens the slowest waits;
 - a pause that gets a send and then more speech is cancelled; if the words were already committed, `Cancel(committed=True)`.
+
+The send timing assumes your reply starts about 0.7 s after a send. If yours differs, report it as you measure it: `stream.policy.report_startup(seconds)`.
 
 | Preset | Characteristic |
 |---|---|
 | `instant` | Answers as soon as it can; the most wasted calls and cut-ins |
-| `snappy` | Quick, with fewer wasted calls |
+| `snappy` | Quick, with fewer cut-ins |
 | `balanced` (default) | The general-purpose setting |
 | `careful` | Waits longer on anything that might go on |
 | `patient` | Waits the longest; hardly ever cuts in |
 
-Measured on held-out sessions, as described in [Results](#send-policy):
+Measured on held-out sessions, on the cases of the figure at the top:
 
-| Preset | Wasted sends per turn end | Finished sentence: reply after the last word, median | p90 | Pauses the user went on after that got a commit |
-|---|---|---|---|---|
-| `instant` | 0.62 | 0.28 s | 1.04 s | 41% |
-| `snappy` | 0.51 | 0.34 s | 1.36 s | 34% |
-| `balanced` (default) | 0.44 | 0.82 s | 2.75 s | 20% |
-| `careful` | 0.36 | 1.56 s | 3.00 s | 11% |
-| `patient` | 0.21 | 2.44 s | 3.00 s | 7% |
+| Preset | Mid-thought pauses that got a send | Finished sentence: send, median | Reply, median | Reply, slowest 1 in 10 | Mid-thought pauses cut into | Extra LLM calls per turn end |
+|---|---|---|---|---|---|---|
+| `instant` | 21% | 0.33 s | 0.37 s | 0.91 s | 14% | 1.6 |
+| `snappy` | 21% | 0.33 s | 0.41 s | 1.11 s | 8.2% | 1.6 |
+| `balanced` (default) | 16% | 0.33 s | 0.83 s | 1.89 s | 3.0% | 1.2 |
+| `careful` | 9.3% | 0.37 s | 1.19 s | 2.68 s | 1.0% | 0.8 |
+| `patient` | 12% | 0.33 s | 1.73 s | over 3 s | 0.7% | 0.9 |
 
-Change preset at any time with `stream.policy.set_preset("patient")`. `price=`, `threshold=`, `reply_price=` and `reply_threshold=` override single numbers of a preset (`rt.stream("balanced", threshold=0.4)`). A wasted send is a send the user then talked over: the turn is cancelled and sent again whole when they finish. If your LLM calls are cheap, take `snappy` or `instant`; if a talk-over is costly, take `careful` or `patient`.
+### Early sends
+
+Sending the transcript to the LLM before the user has clearly finished, and withdrawing it if they carry on, is called speculative generation: Deepgram calls it [eager end of turn](https://developers.deepgram.com/docs/flux/voice-agent-eager-eot), and the incremental-dialogue literature calls it incremental processing ([Schlangen and Skantze, 2011](https://aclanthology.org/2011.dnd-2.11/); [Skantze, 2021](https://doi.org/10.1016/j.csl.2020.101178)). The saving is the LLM's time to first token, which would otherwise be added after the end of the turn: with `balanced` the words are at the LLM 0.33 s after you finish and the reply may be heard from 0.83 s, so the LLM has about half a second of head start. The cost is extra LLM calls, one for each early send that you then talk over (Deepgram quotes [50 to 70% more calls](https://developers.deepgram.com/docs/flux/voice-agent-eager-eot) for 100 to 200 ms).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/send_policy_dark.png">
+  <img alt="Per preset and for silence timers: when the reply is sent and heard, extra LLM calls per turn end, and cut-ins" src="assets/send_policy_light.png">
+</picture>
+
+A silence timer sends and answers at the same moment, so it has no head start: the 0.3 s one wastes as many sends as `balanced` (1.3 against 1.2 per turn end) but answers at 0.3 s and cuts in on far more. The presets keep the early send and decide separately when the reply may be heard, which is what keeps cut-ins at 3% on `balanced` where a 0.7 s timer, at the same reply time, cuts in on 21%. Extra calls are not lower than a timer's at the same send time; they are the price of the head start, and `send_now=0` removes them (the words are then sent when the reply is). Systems that decide once, such as Smart Turn and VAP-2, make no early sends. Calls are counted as sends followed by more speech within 3 s, over 150 held-out finished sentences (166 turn ends).
+
+Change preset at any time with `stream.policy.set_preset("patient")`. `price=`, `threshold=`, `reply_price=`, `reply_threshold=` and `send_now=` override single numbers of a preset (`rt.stream("balanced", threshold=0.4)`). A wasted send is a send the user then talked over: the turn is cancelled and sent again whole when they finish. If your LLM calls are cheap, take `snappy` or `instant`; if a talk-over is costly, take `careful` or `patient`.
 
 ## Hold or complete
 
-If you want one decision per frame instead of a preset, open the stream with `policy="threshold"`:
+If you want one decision, hold or complete, instead of a preset, open the stream with `policy="threshold"`:
+
+<img src="assets/hold_or_complete_light.svg#gh-light-mode-only" alt="Hold or complete, as a sketch. The end-of-turn probability stays under the threshold during a mid-sentence pause, so the stream holds. After the sentence ends it crosses the threshold, and Send and Commit fire together." width="860">
+<img src="assets/hold_or_complete_dark.svg#gh-dark-mode-only" alt="Hold or complete, as a sketch. The end-of-turn probability stays under the threshold during a mid-sentence pause, so the stream holds. After the sentence ends it crosses the threshold, and Send and Commit fire together." width="860">
 
 ```python
 stream = rt.stream(policy="threshold")                     # eot_threshold=0.5
 stream = rt.stream(policy="threshold", eot_threshold=0.7)  # waits for more certainty
 ```
 
-At every silent frame the turn counts as complete once the decision branch's end-of-turn probability (`stream.hazards[-1][0]`, the output scored on TurnBench) reaches `eot_threshold`; below it, the stream holds. `Send` and `Commit` then come together, the 0.16 s floor and the 3 s cap still apply, and a turn the user goes on after is cancelled as usual. The default, 0.5, is the end-of-turn threshold declared for TurnBench (0.501). Choosing the value that minimises the share of people left waiting plus the share of mid-thought pauses cut into, on half of the held-out cases behind the figure at the top, also gives 0.5.
+The turn is complete at the first moment of silence where the end-of-turn probability, the number the TurnBench score ranks, reaches `eot_threshold`. There is no fixed wait: the first check is 0.16 s into a silence, it repeats every 20 ms while the stream holds, and 3 s of silence completes the turn regardless. `Send` and `Commit` come together, and a turn the user goes on after is cancelled as usual.
 
-It is simpler than the presets, and less careful. Measured as in the preset table above:
+To make the decision yourself, read the probability directly: every stream, with a preset or a threshold, reports it each 20 ms as `stream.hazards[-1][0]`.
 
-| Policy | Wasted sends per turn end | Finished sentence: reply after the last word, median | p90 | Pauses the user went on after that got a commit |
-|---|---|---|---|---|
-| `threshold`, 0.5 (default) | 0.67 | 0.26 s | 0.64 s | 48% |
-| `threshold`, 0.6 | 0.48 | 0.26 s | 3.00 s | 34% |
-| `threshold`, 0.7 | 0.27 | 0.32 s | 3.00 s | 19% |
-| `balanced` preset, for comparison | 0.44 | 0.82 s | 2.75 s | 20% |
+It is simpler than the presets, and much less careful. On the same cases as the preset table:
 
-At 0.5 it behaves much like `instant`, cutting in somewhat more. A higher threshold cuts in less, but more finished sentences wait for the 3 s cap (17% at 0.7), because one probability cannot tell a slow but certain ending from an unfinished thought; the presets also read the kind of pause and the silence so far. Use it when you want a single, explainable switch or the decision that was benchmarked; otherwise use a preset. On the command line: `python vesperasr.py models speech.wav --threshold 0.5`.
+| Policy | Finished sentence: reply, median | slowest 1 in 10 | Mid-thought pauses cut into |
+|---|---|---|---|
+| `threshold`, 0.5 (default) | 0.33 s | 0.49 s | 26% |
+| `threshold`, 0.6 | 0.33 s | 0.53 s | 21% |
+| `threshold`, 0.7 | 0.33 s | 0.62 s | 18% |
+| `balanced` preset, for comparison | 0.83 s | 1.89 s | 3.0% |
+
+One probability cannot tell a slow but certain ending from an unfinished thought; the presets also read the kind of pause and the silence so far. Use it when you want a single, explainable switch; otherwise use a preset. On the command line: `python vesperasr.py models speech.wav --threshold 0.5`, or live with `python demo.py models --threshold 0.5`. In Pipecat: `VesperASRSTTService(rt, policy="threshold", eot_threshold=0.5)`.
 
 ## Use it in your own project
 
@@ -286,7 +312,7 @@ pip may then warn that pipecat-ai wants `onnxruntime`: onnxruntime-gpu provides 
 
 ### Interruptions
 
-While the agent is speaking, the decision branch's interruption output decides whether to barge in. It is meant to stop the agent only when the user intends to cut in: a backchannel such as "mm-hm" or "yeah" should not (see the held-out numbers in [Results](#barge-in) for how often it is wrong). The runtime emits one `Interrupt` when that output is at or above 0.92 and the user has been voiced for 0.16 s (Silero). Stop your TTS on it. It also cancels the work started from the last send.
+While the agent is speaking, VesperTurn's interruption output decides whether to barge in. It is meant to stop the agent only when the user intends to cut in: a backchannel such as "mm-hm" or "yeah" should not (see the held-out numbers in [Results](#barge-in) for how often it is wrong). The runtime emits one `Interrupt` when that output is at or above 0.954 and the user has been voiced for 0.16 s (Silero). Stop your TTS on it. It also cancels the work started from the last send.
 
 It needs to know the agent is speaking: set `stream.tts_playing = True` while your TTS plays and `False` when it ends. When the agent is silent there is no `Interrupt`; the user talking is a normal turn.
 
@@ -327,7 +353,7 @@ if isinstance(ev, Transcript):
 
 Segments are the default choice: a run counts as whispered only when it is sustained, so one noisy word does not flip it. Word scores are the raw reading and jitter on short words.
 
-**Leaving it out.** `VesperASR("models", vocalization=False)` neither loads nor runs the whisper head, and `vespervocalization_int8.pt` is then not needed. `Transcript.whisper` is `None`, `Transcript.segments` is empty and `Word.whisper` is 0, so code that reads them (like the examples here) needs a check. Words, sends and every other output are unchanged. The saving is tiny (2,163 parameters, an 18 KB file, one small projection per encoder frame), so there is little reason to remove it unless you want the file gone.
+**Leaving it out.** `VesperASR("models", vocalization=False)` neither loads nor runs the whisper head, and `vespervocalization_int8.pt` is then not needed. `Transcript.whisper` is `None`, `Transcript.segments` is empty and `Word.whisper` is 0, so code that reads them (like the examples here) needs a check. Words, sends and every other output are unchanged.
 
 ## Input handling and edge cases
 
@@ -339,33 +365,33 @@ A wrong sample rate cannot be detected: resample to 16 kHz mono first. A missing
 
 ## Speed and devices
 
-`VesperASR(models, device="auto" | "cpu" | "cuda", threads=None)`: `"cpu"` runs everything on the CPU, `"cuda"` runs the turn head and the encoder on the GPU and raises if the encoder cannot, `"auto"` (default) uses the GPU when it can and otherwise falls back with a warning that says why. The command line, `demo.py` and `example_agent.py` take `--gpu` and `--cpu`.
+`VesperASR(models, device="auto" | "cpu" | "cuda", threads=None, memory_pool=True)`: `"cpu"` runs everything on the CPU, `"cuda"` runs the turn head and the encoder on the GPU and raises if the encoder cannot, `"auto"` (default) uses the GPU when it can and otherwise falls back with a warning that says why. The command line, `demo.py` and `example_agent.py` take `--gpu` and `--cpu`.
 
 `python bench.py models speech.wav --gpu|--cpu` measures push time, tail-decode time and real-time factor on your machine.
 
 | Device | Real-time factor | Push (280 ms block), median / p99 | Tail decode for a send | `finish()` |
 |---|---|---|---|---|
-| Intel i7-12700F, 6 threads | 0.28x (3.6x faster than real time) | 44 ms / 436 ms | 69 ms | 77 ms |
-| NVIDIA RTX 5070 | 0.08x (12.5x faster than real time) | 9 ms / 127 ms | 68 ms | 74 ms |
+| Intel i7-12700F, 6 threads | 0.32x (3.1x faster than real time) | 71 ms / 590 ms | 57 ms | 59 ms |
+| NVIDIA RTX 5070 | 0.09x (11x faster than real time) | 20 ms / 160 ms | 13 ms | 65 ms |
 
-Measured with `bench.py` on the first 90 s of a recorded call, pushed in 280 ms blocks, `instant` preset. On the CPU 1.2% of blocks took longer than the audio they carried, 0.3% on the GPU; a live loop that pushes blocks from a thread absorbs those.
+Measured with `bench.py` on 60 s of a recorded call, pushed in 280 ms blocks. On the CPU 1.9% of blocks took longer than the audio they carried, none on the GPU; a live loop that pushes blocks from a thread absorbs those. Short looks at the unfinished recognizer chunk cost extra encoder passes.
 
 - **GPU install:** `requirements-gpu.txt` pins a CUDA `torch` and `onnxruntime-gpu` (CUDA 12, cuDNN 9). `onnxruntime-gpu` replaces `onnxruntime`, so use a fresh environment or uninstall that first. If you create your own ONNX Runtime sessions, import `torch` first so the CUDA libraries are found. `rt.info` reports where each part runs.
 - **CPU threads:** the default is a third of the cores, at most 6; set `threads=` to override.
-- **GPU graphs:** on a CUDA device the turn head and the 560 ms encoder chunk run as recorded CUDA graphs, which is most of the GPU speed (0.22x without them). Probes, the first and the last chunk run on a CPU copy of the encoder, which keeps GPU memory down. If a graph cannot be recorded, a start-up check fails or an error occurs, that part falls back to the plain path; `VESPER_NO_GRAPH=1` turns the graphs off.
-- **Memory:** about 2.5 GB of RAM after loading on a CPU and 3.6 GB on a GPU (it peaks near 4.5 GB while loading), and about 4.4 GB of GPU memory (3 GB without the graphs). A stream's own memory stays flat however long it runs: the per-frame outputs (`risk`, `why`, `hazards`, `acts`) keep the last 30 s (`rt.stream(history_s=60)` changes it, `None` keeps everything), with absolute frame indices.
+- **GPU graphs:** on a CUDA device the turn head and the main encoder pass run as recorded CUDA graphs, which is most of the GPU speed. Where one cannot be used, that part runs the ordinary way; `VESPER_NO_GRAPH=1` turns them off.
+- **Memory:** about 1.8 GB of RAM on a CPU and 4.2 GB on a GPU at peak, and about 2.8 GB of GPU memory. A stream's own memory stays flat however long it runs: the per-frame outputs (`risk`, `why`, `hazards`, `acts`) keep the last 30 s (`rt.stream(history_s=60)` changes it, `None` keeps everything), with absolute frame indices.
 - **Block size matters:** push audio in blocks of about 280 ms, as `demo.py` and `example_agent.py` do. 20 ms pushes run much slower (about 1.2x real time on the RTX 5070, below real time on the CPU).
 - **Standby:** `rt.stream(standby=4.0)` (the default) puts the ASR to sleep after 4 s without sound (the voice detector or an energy rise over the noise floor, so whispers count). Silent chunks then cost no encoder or decoder pass and the turn head idles; a 65 s clip with a 25 s silent gap ran in about half the time. `standby=None` turns it off.
 - **Fast ASR-ready path:** `rt.stream(fast=True)` is the default. It lets a send go out sooner by decoding the still-filling encoder chunk (see [How it works](#how-it-works)). `fast_margin=0.16` trades 140 ms for a more accurate last word; `fast=False` waits for the chunk to close.
 
 ## Reading every output
 
-**VesperTurn head and decision branch** (per 20 ms frame):
+**VesperTurn** (per 20 ms frame):
 
 | Output | How to read it |
 |---|---|
 | Doubt | `stream.risk[-1]`: how far the commit rule is from firing (1 while the user speaks and in the first 0.16 s of a pause, falling towards 0 as the reply gets closer; with `policy="threshold"`, 1 minus the end-of-turn probability) |
-| Hazards | `stream.hazards`: per-frame end-of-turn and interruption probabilities of the user (the branch's) and of the agent side, the mean over the four members |
+| Hazards | `stream.hazards`, per frame, about the user: column 0 end-of-turn probability, column 2 the barge-in output `Interrupt` reads, column 3 take-over (the share of the floor the user is expected to hold 0.7 to 2.4 s ahead, 0 to 1: the better score for ranking interruptions, see [Results](#dev-set-benchmark); barge-in does not read it). Column 1 is zero |
 | Dialogue act | `stream.act(frame=-1, speaker=0, at="end")` returns `{turn, backchannel, floor_take, no_floor_take}`; `Send.act` is the reading at the send. It is informational and never changes a send. A backchannel is speech that holds no meaning for the conversation, is not acknowledged and does not change its course; it can be one sound or a full sentence |
 | Pause reading | `stream.why[-1]`: probabilities of finished / finished then added more / mid-thought / trailed off; `Send.why` and `Commit.why` carry the reading at the event |
 | Policy | `stream.policy`: `preset`, `price`, `threshold`, `reply_price`, `reply_threshold`, `set_preset(name)` (with `policy="threshold"`: `eot_threshold`); `stream.acts` holds the dialogue-act history |
@@ -376,27 +402,26 @@ Measured with `bench.py` on the first 90 s of a recorded call, pushed in 280 ms 
 
 ## How it works
 
-<img src="assets/how_it_works_light.svg#gh-light-mode-only" alt="How VesperASR works. Your audio goes to a Silero voice detector and to a frozen Nemotron streaming speech recognizer, which writes the transcript. Two small heads read the recognizer's inner layers: VesperTurn with its decision branch (are you still talking, is the thought finished, what kind of pause is it and how long would a person wait, and while the agent talks, do you intend to cut in rather than just backchannel) and optional VesperVocalization (whispered or not). A send policy makes two decisions per pause: Send, which gives your words to the LLM at the earliest sensible moment, and Commit, which starts the reply a little later; a send is cancelled if you go on." width="860">
-<img src="assets/how_it_works_dark.svg#gh-dark-mode-only" alt="How VesperASR works. Your audio goes to a Silero voice detector and to a frozen Nemotron streaming speech recognizer, which writes the transcript. Two small heads read the recognizer's inner layers: VesperTurn with its decision branch (are you still talking, is the thought finished, what kind of pause is it and how long would a person wait, and while the agent talks, do you intend to cut in rather than just backchannel) and optional VesperVocalization (whispered or not). A send policy makes two decisions per pause: Send, which gives your words to the LLM at the earliest sensible moment, and Commit, which starts the reply a little later; a send is cancelled if you go on." width="860">
+<img src="assets/how_it_works_light.svg#gh-light-mode-only" alt="How VesperASR works. Your audio goes to a Silero voice detector and to a frozen Nemotron streaming speech recognizer, which writes the transcript. Two small heads read the recognizer's inner layers: VesperTurn (are you still talking, is the thought finished, what kind of pause is it and how long would a person wait, and while the agent talks, do you intend to cut in rather than just backchannel) and optional VesperVocalization (whispered or not). A send policy makes two decisions per pause: Send, which gives your words to the LLM at the earliest sensible moment, and Commit, which starts the reply a little later; a send is cancelled if you go on." width="860">
+<img src="assets/how_it_works_dark.svg#gh-dark-mode-only" alt="How VesperASR works. Your audio goes to a Silero voice detector and to a frozen Nemotron streaming speech recognizer, which writes the transcript. Two small heads read the recognizer's inner layers: VesperTurn (are you still talking, is the thought finished, what kind of pause is it and how long would a person wait, and while the agent talks, do you intend to cut in rather than just backchannel) and optional VesperVocalization (whispered or not). A send policy makes two decisions per pause: Send, which gives your words to the LLM at the earliest sensible moment, and Commit, which starts the reply a little later; a send is cancelled if you go on." width="860">
 
 All of it is one `push(audio)` call. You bring the LLM and the voice.
 
 | Component | Output | Parameters |
 |---|---|---|
 | Nemotron streaming ASR (frozen) | Transcript as normal, word timing, encoder features | 637,997,356 |
-| **VesperTurn** (trunk) | Per 20 ms frame: turn-end and interruption hazards, dialogue act, resume risk | 76,095,508 |
-| **VesperTurn decision branch** | Per 20 ms frame: end and interruption outputs, pause kind, how long a person would wait, whether the user is still talking | 22,023,520 |
-| **Send policy** | Send and commit decisions, per preset | 28,818 |
+| **VesperTurn** | Per 20 ms frame: end and interruption outputs, pause kind, how long a person would wait, who holds the floor next, whether the user is still talking | 19,727,289 |
+| **Send policy** | Send and commit decisions, per preset | 57,902 |
 | **VesperVocalization head** | Whispered or normal, per word | 2,163 |
-| **Total** | | 736,147,365 |
+| **Total** | | 657,784,710 |
 
-**Inputs per 20 ms frame.** Mel features, Silero voice activity, voice-activity geometry features, and the encoder taps. The taps are PCA int8 codes of the latest complete 560 ms encoder chunk, so the head reads only meaning that a live system already has. The second voice-activity slot is for your agent: the runtime sets it from `stream.tts_playing`, never from audio, and the microphone signal must not contain the agent's voice.
+**Inputs per 20 ms frame.** Mel features, Silero voice activity, voice-activity geometry features, and the encoder taps. The taps are PCA int8 codes of the latest complete 560 ms encoder chunk and of short looks into the chunk still filling (every 160 ms, near speech onsets and pauses), so the head reads only what a live system already has. The second voice-activity slot is for your agent: the runtime sets it from `stream.tts_playing`, never from audio, and the microphone signal must not contain the agent's voice.
 
-**VesperTurn** is four independently trained members over the frozen encoder features. The decision branch is a copy of each member's last three transformer blocks with its own key/value caches and a few small heads, trained on the outcome of recorded conversations: what happened after each pause, what kind of pause it was, how long a considerate listener would wait, and whether the user was still speaking. Every output uses only audio that has already arrived, and each is the mean of the four members. At the end of a stream the runtime also sends the turn in progress if the user was voiced for at least 160 ms in the last 3 s.
+**VesperTurn** is one network over the frozen encoder features, trained on the outcome of recorded conversations: what happened after each pause, what kind of pause it was, how long a considerate listener would wait, who spoke next, and whether the user was still speaking. Every output uses only audio that has already arrived. At the end of a stream the runtime also sends the turn in progress if the user was voiced for at least 160 ms in the last 3 s.
 
-**Send policy.** A small send network per preset and a commit network shared by all presets read the branch's outputs and the silence so far and give a per-frame chance of sending and of committing; each fires when the chance accumulated since the pause began reaches the preset's threshold (see [Choosing a preset](#choosing-a-preset)). The send also needs the recognizer, see ASR ready.
+**Send policy.** A small send network per preset, and a commit network and backstop shared by all presets, read VesperTurn's outputs and the silence so far (see [Choosing a preset](#choosing-a-preset)). The send also needs the recognizer, see ASR ready.
 
-**ASR ready.** A send needs every word the user said. The runtime treats the ASR as ready once an encoder chunk that ends at least 0.16 s after the user's last voiced frame has been released. With `fast=True` (the default) it does not wait for the chunk to close: once the send policy would otherwise fire, it encodes the still-filling chunk from what has arrived (padded with silence to the encoder's 80 ms stride, committed state untouched), decodes the tail from a copy of the decoder state, and counts the ASR as ready when that probe has seen audio `fast_margin` (default 0) seconds past the last voiced frame. `fast_margin=0.16` trades 140 ms for a more accurate last word.
+**ASR ready.** A send needs every word the user said. The runtime treats the ASR as ready once an encoder chunk that ends at least 0.16 s after the user's last voiced frame has been released. With `fast=True` (the default) it does not wait for the chunk to close: once the send policy would otherwise fire, it encodes the still-filling chunk from what has arrived (padded to the encoder's 80 ms stride by repeating the last frame, committed state untouched), decodes the tail from a copy of the decoder state, and counts the ASR as ready when that probe has seen audio `fast_margin` (default 0) seconds past the last voiced frame. `fast_margin=0.16` trades 140 ms for a more accurate last word.
 
 **VesperVocalization head** pools an encoder-layer-9 whisper score over each word's frames with attention. A run of words is labelled whispered when its mean logit clears a length-dependent bar. It never affects a send.
 
@@ -404,46 +429,55 @@ All of it is one `push(audio)` call. You bring the LLM and the voice.
 
 ### Send policy
 
-Measured on held-out sessions (OtoSpeech and Open Yap) with the int8 models; the presets are fitted on one half of them and every number is on the other half. Pauses and turn ends are the gaps after each aligned word of each speaker; a turn end is a gap of 3 s or more. The preset table is under [Choosing a preset](#choosing-a-preset): *Wasted sends* are sends the user then talked over, per turn end; the reply columns are the commit after finished sentences and the share of mid-turn pauses a commit cut into.
+Measured on held-out sessions (OtoSpeech and Open Yap) with the int8 models; the presets were fitted on one half of them and every number is from the other. Each preset starts talking sooner than its 1.0.2 namesake on median and average (the slowest waits of `balanced` and `careful` are a little longer) and cuts in slightly more often (0.2 to 1.2 points). It sends much earlier, a median 0.33 to 0.37 s after a finished sentence against 0.43 to 1.27 s, at the price of more wasted sends: 9 to 21% of mid-thought pauses against 2 to 14%. `send_now=0` brings that back to the 1.0.2 level. The preset table is under [Choosing a preset](#choosing-a-preset), the comparison with other systems at the top.
 
-The figure at the top times the whole runtime on a narrower set of cases (complete sentences the partner answered, and mid-thought pauses), so its numbers differ from these.
+The labels behind the wait targets come from language models, the held-out audio is two-party English conversation, and the policy design and the level of the early send were set with the evaluation half in view.
 
-On a 133 s recording of one person talking to a voice agent (our own demo call, nothing staged), `balanced` never committed or started talking inside a pause or a word, including through a 2 s silence after an "uh". Finished sentences were committed about 0.2 to 0.9 s after the last word. A lone, ambiguous "yeah" took longer, 1.8 s.
-
-Caveats: the pause readings and the wait targets were labelled by language models from the words (training only), and checked on English held-out audio only; these sessions are two-party conversations, so single-speaker dictation may sit elsewhere on the curve.
+**Languages.** The turn heads were trained and tested on English conversation; the recognizer is Nemotron's, with its other languages (`lang="auto"`). Turn timing is broadly similar across languages ([Stivers et al., 2009](https://doi.org/10.1073/pnas.0903616106)) and the recognizer's features are not specific to English, so other languages, especially ones close to English, may work. We have not tested that, and tonal languages may be harder.
 
 ### TurnBench v2 leaderboard
 
-The [TurnBench v2](https://turnbench.sesame.com) hidden test set, scored by the TurnBench team at our declared thresholds. Rank is by AUC at +200 ms, out of 13 entries on 8 December 2026.
+The first entry (model files 1.0.1) on the [TurnBench v2](https://turnbench.sesame.com) hidden test set, scored by the TurnBench team at our declared thresholds. Rank is by AUC at +200 ms: on 8 December 2026 it was 3rd (end of turn) and 4th (interruption) of 13 entries; entries added since put it 5th and 6th of 15 on 14 December 2026.
 
-| Task | Rank | AUC +0 ms | **AUC +200 ms** | AUC +500 ms | Balanced accuracy at +200 ms |
+| Task | Rank, 8 Dec 2026 | AUC +0 ms | **AUC +200 ms** | AUC +500 ms | Balanced accuracy at +200 ms |
 |---|---|---|---|---|---|
 | End of turn | **3rd of 13** | 0.781 | **0.823** | 0.840 | 0.749 |
 | Interruption | **4th of 13** | 0.597 | **0.801** | 0.892 | 0.738 |
 
-The interruption entry uses the benchmark readout described below. How the files were made, and what the model hears, is in [TURNBENCH.md](TURNBENCH.md).
+The current model (files 1.0.2) has not been scored on the test set. How its files are made, and what it hears, is in [TURNBENCH.md](TURNBENCH.md).
 
 ### Dev-set benchmark
 
-TurnBench v2 development set, scored with its own AUC at +200 ms (each frame's end-of-turn or interruption probability, ranked against its negatives); the models were never fitted on it. These are our dev scores; the leaderboard's test scores are in the table above.
+TurnBench v2 development set, scored with its own AUC at +200 ms. No weights were fitted on it; the checkpoint (the new model, files 1.0.2), thresholds and readouts were chosen on it, so read these as optimistic.
 
-| Task | Output | AUC at +200 ms |
+| Task | Other speaker's channel heard (benchmark condition) | Other channel empty (user audio only) |
 |---|---|---|
-| End of turn | branch end-of-turn output | 0.815 |
-| Interruption | branch interruption output | 0.738 |
-| Interruption, benchmark readout | interruption output blended with the "user is speaking now" output | 0.807 |
+| End of turn | 0.864 | 0.844 |
+| Interruption | 0.832 | 0.814 |
 
-**Why there is a separate benchmark readout.** On the dev set, how long speech goes on after the onset predicts the interruption labels better than our output does. We do not know why; it may be the benchmark's labelling style or its mix of recordings, and we have not tested which. The labels also depend on what happens seconds later, while the score is read 200 ms after the onset.
+Both columns use the interruption readout of [TURNBENCH.md](TURNBENCH.md), which the runtime's barge-in does not use; only the first includes the combiner.
 
-The first two rows use the product's own definition only. The third adds the "user is speaking now" output to the interruption output: a fixed readout with no fitted weights, chosen by looking at the dev set (it held on both halves) and with no gain on our own held-out sessions. It is a benchmark-only option, reported separately and never presented as how the product behaves.
+**Live, user audio only.** The new VesperASR runtime (release 1.0.3, files 1.0.2) streaming each dev speaker, with its own choice of looks (end of turn: `hazards` column 0, interruption: column 3), next to other systems that hear one speaker:
+
+<img src="assets/live_user_only_light.svg#gh-light-mode-only" alt="AUC at +200 ms hearing the user only. End of turn: VesperASR 0.837, VAP-2 0.831, Srota-Turn 0.822, Smart Turn 0.623. Interruption: VesperASR 0.807, VAP-2 0.798, Srota-Turn 0.772." width="860">
+<img src="assets/live_user_only_dark.svg#gh-dark-mode-only" alt="AUC at +200 ms hearing the user only. End of turn: VesperASR 0.837, VAP-2 0.831, Srota-Turn 0.822, Smart Turn 0.623. Interruption: VesperASR 0.807, VAP-2 0.798, Srota-Turn 0.772." width="860">
+
+| AUC | End of turn +200 ms | +500 ms | Interruption +200 ms | +500 ms |
+|---|---|---|---|---|
+| **VesperASR (1.0.3)** | **0.837** | **0.848** | **0.807** | **0.896** |
+| VAP-2, other channel silent | 0.831 | 0.829 | 0.798 | 0.873 |
+| Srota-Turn, no partner | 0.822 | 0.832 | 0.772 | 0.848 |
+| Smart Turn v3.2, at 0.2 s of silence | 0.623 | 0.725 | | |
+
+The new model's leads over VAP-2 are small: 0.007 and 0.009 at +200 ms, 0.019 and 0.023 at +500 ms. Resampling the 38 conversations 2,000 times, it stays ahead in 69% and 68% of resamples at +200 ms (end of turn, interruption) and in 78% and 96% at +500 ms. Consistent, but small; the interruption lead at +500 ms is the clearest. `turnbench_live.py` recreates these files.
 
 ### Barge-in
 
-Interruption stops on held-out overlaps (stop at the first frame with the output over the threshold, user voiced 0.16 s): the threshold 0.92 stops talking wrongly on 0.8% of overlaps that were not take-overs while catching 38% of real take-overs within 1.5 s, median 0.44 s after the onset.
+Interruption stops on held-out overlaps (stop at the first frame with the output over the threshold, user voiced 0.16 s): the threshold 0.954 stops talking wrongly on 0.9% of overlaps that were not take-overs while catching 40% of real take-overs within 1.5 s, median 0.38 s after the onset (1.0.2 model, same overlaps: 0.8%, 38%, 0.44 s).
 
 ## Precision
 
-VesperTurn, its decision branch and VesperVocalization are W8A8 quantization-aware trained and ship as int8; the send policy is fp32 (28,818 parameters, CPU). The backbone is the Nemotron streaming encoder in a mixed int8/fp16-weight ONNX export with fp32 arithmetic. The encoder-feature projection is `assets/nem_taps.npz`.
+VesperTurn and VesperVocalization are W8A8 quantization-aware trained and ship as int8; the send policy is fp32 (57,902 parameters, CPU). The backbone is the Nemotron streaming encoder in a mixed int8/fp16-weight ONNX export with fp32 arithmetic. The encoder-feature projection is `assets/nem_taps.npz`.
 
 ## Training data
 
@@ -454,11 +488,13 @@ VesperTurn, its decision branch and VesperVocalization are W8A8 quantization-awa
 | OtoSpeech full-duplex 280h | Training and validation |
 | Open Yap 1k | Training and validation |
 
-Sessions were split into training, held-out and validation sets by session. The numbers above are on held-out sessions. Each head had 2,000 steps of quantization-aware training on sessions encoded with the int8 backbone. The decision branch and the send policy were trained on the same encoded sessions.
+Both are licensed for commercial use, and the turn labels are our own.
+
+Sessions were split into training, held-out and validation sets by session. The numbers above are on held-out sessions. VesperTurn was trained on sessions encoded with the int8 backbone, following a teacher that also heard the other speaker where the teacher was closer to the label, with quantization-aware steps included. The send policy was trained on the same encoded sessions.
 
 **Training labels.** Turn labels come from [Gemma 4 12B-it](https://huggingface.co/google/gemma-4-12B-it) (QAT w4a16 build, served with vLLM), which rated segments from OtoSpeech and Open Yap as one of four moves: Turn, Backchannel, floor-taking interruption or non-floor-taking interruption. A classifier trained on those ratings extended them to the remaining voice-activity segments. Resume-risk targets come from the future voice activity of the same conversation.
 
-**Decision-branch targets.** The branch learned from what happened after each pause (did the speaker go on, did the other take the floor), pause explanations labelled by Qwen from the words and the later audio, and ideal-wait ratings: [Gemma 4 12B-it](https://huggingface.co/google/gemma-4-12B-it) rated how long a considerate listener would wait at each ending, and two cross-fitted [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) adapters reproduced those ratings for every pause. A third Qwen2.5-0.5B-Instruct adapter, distilled from Gemma's ratings, scores how likely the sentence was finished at the last word before each pause; the branch learns that score as an auxiliary target, never as an input. These text models are used for training only.
+**Turn-model targets.** VesperTurn learned from what happened after each pause (did the speaker go on, did the other take the floor), pause explanations labelled by Qwen from the words and the later audio, and ideal-wait ratings: [Gemma 4 12B-it](https://huggingface.co/google/gemma-4-12B-it) rated how long a considerate listener would wait at each ending, and two cross-fitted [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) adapters reproduced those ratings for every pause. A third Qwen2.5-0.5B-Instruct adapter, distilled from Gemma's ratings, scores how likely the sentence was finished at the last word before each pause; VesperTurn learns that score as an auxiliary target, never as an input. These text models are used for training only.
 
 **Whisper data.** The VesperVocalization head is trained on Qwen3-TTS whisper speech against TTS normal speech, in ten languages.
 
@@ -468,10 +504,10 @@ Sessions were split into training, held-out and validation sets by session. The 
 |---|---|
 | `vesperasr.py` | Runtime: front-end, ONNX encoder and decoder, VesperTurn, VesperVocalization, `Stream` events and a command line |
 | `vesper_send_policy.py` | The send policy and presets, and the hold-or-complete threshold policy |
-| `vesper_turn_branch.py` | The decision branch, run with the four members as one batched network; on a GPU its steps are recorded as CUDA graphs |
+| `vesper_turn.py` | VesperTurn, which also reads short looks at the unfinished recognizer chunk; on a GPU its steps are recorded as CUDA graphs |
 | `vesper_graph_encoder.py` | The GPU encoder path: one 560 ms chunk per CUDA graph, with the plain encoder as the fallback |
+| `make_cpu_encoder.py` | Writes `encoder_taps_cpu.onnx` from the encoder (needs the `onnx` package; the release already contains the file) |
 | `make_gpu_encoder.py` | Writes `encoder_taps_gpu.onnx` from the encoder (needs the `onnx` package; the release already contains the file) |
-| `vesper_turn_batched.py` | The four turn-head members run as one batched network |
 | `vesper_hist.py` | Bounded histories that keep a long stream's memory flat |
 | `vesper_vocalization.py` | Whisper reader: word, segment and utterance views |
 | `vesperasr_pipecat.py` | Pipecat speech-to-text service with VesperASR's turn decisions (needs `pipecat-ai`) |
@@ -483,6 +519,8 @@ Sessions were split into training, held-out and validation sets by session. The 
 | `pyproject.toml`, `PYPI.md` | Makes the repository pip-installable (`vesperasr-models` and `vesperasr-demo` commands); `PYPI.md` is the short description shown on PyPI |
 | `assets/manifest.json` | Components, parameter counts, licences, training-data statement, model file sizes and checksums |
 | `get_models.py` | Downloads the model files from the release and verifies them |
+| `turnbench_run.py` | Makes the TurnBench dev files from the new model, files 1.0.2 ([how](TURNBENCH.md#reproducing-the-dev-files)) |
+| `turnbench_combiner.py`, `.json` | The last scoring step of the benchmark entry; the runtime does not run it |
 | `TURNBENCH.md` | Write-up of the TurnBench v2 entry: model, inputs, thresholds and the causality test |
 | `LICENSE`, `LICENSE-OpenMDW-1.1`, `NOTICE`, `CITATION.cff` | Our MIT licence, NVIDIA's OpenMDW-1.1 licence for the backbone files, third-party notices, citation details |
 | `assets/` | Silero VAD (ONNX), mel filterbanks, token list, encoder-feature projection, figures |
@@ -493,7 +531,7 @@ Email [Xsysrith@gmail.com](mailto:Xsysrith@gmail.com), or join [Xsysrith Dev on 
 
 ## Licences
 
-**This project.** The code, the three heads and the send policy are released under the [MIT License](LICENSE), copyright (c) 2026 Xhaiden Anderson (Xsysrith). You may use, change and ship them in commercial and closed-source products. Keep the copyright line and licence text with copies. A mention or citation (see `CITATION.cff`) is appreciated but not required. [`NOTICE`](NOTICE) lists the third-party files below and the notices that go with them.
+**This project.** The code, the two heads (VesperTurn and VesperVocalization) and the send policy are released under the [MIT License](LICENSE), copyright (c) 2026 Xhaiden Anderson (Xsysrith). You may use, change and ship them in commercial and closed-source products. Keep the copyright line and licence text with copies. A mention or citation (see `CITATION.cff`) is appreciated but not required. [`NOTICE`](NOTICE) lists the third-party files below and the notices that go with them.
 
 **Backbone.** [Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) is released under [OpenMDW-1.1](https://openmdw.ai/license/1-1/), included here as [LICENSE-OpenMDW-1.1](LICENSE-OpenMDW-1.1). Its terms apply to the backbone files and to anything redistributing them.
 
@@ -510,5 +548,5 @@ Amazon Alexa, named in [Whispers](#whispers) as an example of a whisper-aware as
 | [OtoSpeech full-duplex 280h](https://huggingface.co/datasets/otoearth/otoSpeech-full-duplex-280h) | Training audio | CC BY 4.0 |
 | [Open Yap 1k](https://huggingface.co/datasets/TheAgenticDataCompany/open-yap-1k) | Training audio | Open Yap 1K Data Use Agreement (research and commercial use) |
 | [Gemma 4 12B-it](https://huggingface.co/google/gemma-4-12B-it) | Rated the segments the turn labels come from, and the pauses behind the completeness target | Apache 2.0 |
-| [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Adapter-tuned graders that reproduce Gemma's ideal-wait ratings for the decision branch's reply targets, and a completeness scorer (auxiliary training target) | Apache 2.0 |
+| [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Adapter-tuned graders that reproduce Gemma's ideal-wait ratings for VesperTurn's reply targets, and a completeness scorer (auxiliary training target) | Apache 2.0 |
 | [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) | Synthetic whispered and normal speech for the VesperVocalization head | Apache 2.0 |

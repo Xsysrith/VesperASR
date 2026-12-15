@@ -3,7 +3,7 @@
 # Needs an NVIDIA driver; the CUDA 12 runtime and cuDNN 9 come with the CUDA torch build (torch is imported before onnxruntime so its DLLs are found).
 --extra-index-url https://download.pytorch.org/whl/cu128
 numpy
-torch
+torch>=2.6          # older versions can run code from a crafted model file even with weights_only=True
 onnxruntime-gpu==1.22.0      # a CUDA 12.x / cuDNN 9 build
 soundfile
 sounddevice      # microphone demo and example only

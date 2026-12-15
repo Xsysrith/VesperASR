@@ -12,14 +12,17 @@ needs_bundle = pytest.mark.skipif(BUNDLE is None, reason="models/vespersend.pt n
 
 def policy(preset="balanced", **kw):
     from vesper_send_policy import SendPolicy, SendScorer
-    sc = SendScorer(torch.load(BUNDLE, map_location="cpu", weights_only=False))
+    sc = SendScorer(torch.load(BUNDLE, map_location="cpu", weights_only=True))
     return SendPolicy(sc, preset, **kw)
 
 
 def sig(done=0.9, now=0.0, when=0.1):
     """a frame of signals: the user reads as finished (done) and not speaking (now)"""
-    s = np.full(11, 0.5, np.float32)
-    s[0], s[3], s[8], s[9], s[10] = done, done, when, now, 1 - done
+    from vesper_send_policy import SIGNALS
+    s = np.full(len(SIGNALS), 0.5, np.float32)
+    quiet = 1.0 / (1.0 + np.exp(0.27))         # user_12, user_20 at their neutral value: end_of_turn_probability is then br_eot itself
+    for name, v in dict(br_eot=done, x_done=done, when=when, now=now, risk=1 - done, user_12=1 - quiet, user_20=1 - quiet).items():
+        s[SIGNALS.index(name)] = v
     return s
 
 
@@ -75,7 +78,7 @@ def test_a_send_waits_for_the_recognizer():
 
 def threshold_policy(p=0.5):
     from vesper_send_policy import SendScorer, ThresholdPolicy
-    return ThresholdPolicy(SendScorer(torch.load(BUNDLE, map_location="cpu", weights_only=False)), p)
+    return ThresholdPolicy(SendScorer(torch.load(BUNDLE, map_location="cpu", weights_only=True)), p)
 
 
 @needs_bundle

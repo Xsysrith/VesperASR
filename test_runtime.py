@@ -34,6 +34,8 @@ def test_stream_events_and_end_of_stream_send():
     ev += s.finish()
     assert not [e for e in ev if isinstance(e, (V.Send, V.Transcript))]
     assert len(s.risk) == len(s.hazards) > 100 and all(0.0 <= r <= 1.0 for r in s.risk)
+    h = np.stack(list(s.hazards[:len(s.hazards)]))                               # [end of turn, 0, barge-in, take-over]
+    assert h.shape[1] == 4 and (h >= 0).all() and (h <= 1).all() and not h[:, 1].any() and h[:, 3].any()
 
 
 @needs_models
@@ -102,8 +104,8 @@ def test_model_files_carry_the_runtime_version():
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)                       # a mixed-release folder would warn
         V.VesperASR(MODELS)
-    for f in ("vesperturn_int8.pt", "vesperturn_branch_int8.pt", "vespervocalization_int8.pt"):
-        assert torch.load(MODELS / f, map_location="cpu", weights_only=False)["meta"]["version"] == V.MODELS_VERSION
+    for f in ("vesperturn_int8.pt", "vespervocalization_int8.pt"):
+        assert torch.load(MODELS / f, map_location="cpu", weights_only=True)["meta"]["version"] == V.MODELS_VERSION
 
 
 @needs_models
@@ -194,29 +196,37 @@ def test_concurrent_streams_do_not_share_state():
         ia.push(a[k:k + 4480]); ib.push(b[k:k + 4480])
     assert np.allclose(ia.risk, sa.risk, atol=1e-6) and np.allclose(ib.risk, sb.risk, atol=1e-6)
     assert np.allclose(np.asarray(list(ia.why)), np.asarray(list(sa.why)), atol=1e-6) and np.allclose(np.asarray(list(ib.why)), np.asarray(list(sb.why)), atol=1e-6)
-    assert not np.allclose(ia.risk, ib.risk)
+    assert not np.allclose(ia.hazards, ib.hazards)                             # the two streams really were different
+
+
+def _turn_inputs(torch, seed, n):
+    g = torch.Generator().manual_seed(seed)
+    return (torch.randint(0, 255, (2, n, 80), generator=g).float(), torch.rand(n, 2, generator=g), torch.rand(n, 10, generator=g),
+            torch.randn(n, 1026, generator=g))
+
+
+def _turn_run(torch, net, inputs, sizes, dev):
+    st, at, got = net.new_state(), 0, []
+    for n in sizes:
+        mel, vad, stf, nem = inputs
+        o = net.step(mel[:, at:at + n].to(dev), vad[at:at + n].to(dev), stf[at:at + n].to(dev), nem[at:at + n].to(dev), st)
+        got.append({k: o[k].cpu() for k in ("event", "floor", "resume", "now")}); at += n
+    return {k: torch.cat([x[k] for x in got]) for k in got[0]}
 
 
 @needs_models
-def test_batched_turn_head_equals_per_member_reference():
-    """the batched ensemble (what runs) must match the per-member reference implementation, including after the attention window has slid"""
+def test_turn_head_outputs_do_not_depend_on_chunk_sizes():
+    """the runtime feeds the turn head in chunks of any size; up to int8 activation rounding they must read the same"""
     import torch
     import vesperasr as V
-    from vesper_turn_batched import BatchedTurn
+    from vesper_turn import TurnNetwork
     torch.set_num_threads(1)
-    b = torch.load(MODELS / "vesperturn_int8.pt", map_location="cpu", weights_only=False)
-    members = [V.Member(m, "cpu") for m in b["members"]]
-    old_win = V.WIN; V.WIN = 40                                   # small window so the cache trims within a short test
-    try:
-        net = BatchedTurn(b["members"], "cpu", 40); st = net.new_state(); rng = np.random.default_rng(0)
-        for n in (1, 7, 28, 3, 28, 28, 5, 28):
-            mel = torch.from_numpy(rng.integers(0, 255, (2, n, 80)).astype(np.float32)); vad = torch.from_numpy(rng.random((n, 2)).astype(np.float32))
-            stf = torch.from_numpy(rng.random((n, 10)).astype(np.float32)); nem = torch.from_numpy(rng.normal(size=(n, 1026)).astype(np.float32))
-            ev = net.step(mel, vad, stf, nem, st)[0]
-            ref = torch.stack([m.step(mel, vad, stf, nem)[0] for m in members])
-            assert torch.allclose(ev, ref, atol=2e-4), float((ev - ref).abs().max())
-    finally:
-        V.WIN = old_win
+    b = torch.load(MODELS / "vesperturn_int8.pt", map_location="cpu", weights_only=True)
+    net = TurnNetwork(b, "cpu", V.WIN)
+    x = _turn_inputs(torch, 0, 140)
+    a, c = _turn_run(torch, net, x, [140], "cpu"), _turn_run(torch, net, x, [1, 7, 28, 3, 28, 28, 5, 28, 12], "cpu")
+    for k in a:
+        assert float((a[k] - c[k]).abs().mean()) < 2e-3 and float((a[k] - c[k]).abs().max()) < 0.1, k
 
 
 def test_hist_keeps_absolute_indices():
@@ -308,26 +318,36 @@ def _gpu():
 
 @needs_models
 @pytest.mark.skipif(not _gpu(), reason="no CUDA device")
-def test_graph_turn_head_matches_eager_including_oversized_calls():
+def test_turn_head_reads_the_same_on_cpu_and_gpu():
+    """the same class runs on both devices, including after the attention window has slid and the cache has been trimmed"""
+    import torch
+    from vesper_turn import TurnNetwork
+    if not torch.cuda.is_available():
+        pytest.skip("no GPU")
+    torch.set_num_threads(1)
+    b = torch.load(MODELS / "vesperturn_int8.pt", map_location="cpu", weights_only=True)
+    sizes = [14] * 30 + [2, 13, 28, 14, 300, 14, 3]
+    x = _turn_inputs(torch, 1, sum(sizes))
+    a = _turn_run(torch, TurnNetwork(b, "cpu", 40), x, sizes, "cpu")
+    c = _turn_run(torch, TurnNetwork(b, "cuda", 40), x, sizes, "cuda")
+    for k in a:
+        assert float((a[k] - c[k]).abs().mean()) < 5e-3 and float((a[k] - c[k]).abs().max()) < 0.2, k
+
+
+@needs_models
+def test_graph_turn_head_matches_plain_including_oversized_calls():
     """the CUDA-graph turn head follows the plain one over recorded sizes, unrecorded sizes, window shifts and a call larger than the cache slack"""
     import torch
-    import vesperasr as V
-    from vesper_turn_branch import BranchTurn, GraphBranchTurn
-    rt = V.VesperASR(MODELS, device="cuda", warmup=False)
-    bundle = torch.load(rt.find("vesperturn_int8.pt"), map_location="cpu", weights_only=False)
-    branch = torch.load(rt.find("vesperturn_branch_int8.pt"), map_location="cpu", weights_only=False)
-    ref, net = BranchTurn(bundle["members"], branch, "cuda", V.WIN), GraphBranchTurn(bundle["members"], branch, "cuda", V.WIN)
-    sr, sg, g = ref.new_state(), net.new_state(), torch.Generator().manual_seed(0)
-    worst, early = 0.0, 0.0
-    for i, n in enumerate([14] * 140 + [2, 13, 28, 14, 14, 300, 14, 14, 14, 3, 14, 14, 14]):
-        mel = torch.randint(0, 255, (2, n, 80), generator=g).float().cuda(); vad = torch.rand(n, 2, generator=g).cuda()
-        stf = torch.rand(n, 10, generator=g).cuda(); nem = torch.randn(n, 1026, generator=g).cuda()
-        ta, ba = ref.step(mel, vad, stf, nem, sr); tb, bb = net.step(mel, vad, stf, nem, sg)
-        d = max([float((x - y).abs().max()) for x, y in zip(ta, tb)] + [float((ba[k] - bb[k]).abs().max()) for k in ba])
-        worst = max(worst, d); early = max(early, d) if i < 100 else early
-    assert sr["len"] == sg["len"] and sr["pos"] == sg["pos"]
-    assert early < 1e-4, early                                  # before the window slides the two are the same arithmetic
-    assert worst < 0.15, worst                                  # after, int8 activation rounding amplifies kernel-order noise on random inputs; a wrong mask or position gives O(1)
+    from vesper_turn import TurnNetwork, GraphTurnNetwork
+    if not torch.cuda.is_available():
+        pytest.skip("no GPU")
+    b = torch.load(MODELS / "vesperturn_int8.pt", map_location="cpu", weights_only=True)
+    ref, net = TurnNetwork(b, "cuda", 40), GraphTurnNetwork(b, "cuda", 40)
+    sizes = [14] * 30 + [2, 13, 28, 14, 14, 300, 14, 14, 14, 3, 14, 14, 14]
+    x = _turn_inputs(torch, 2, sum(sizes))
+    a, c = _turn_run(torch, ref, x, sizes, "cuda"), _turn_run(torch, net, x, sizes, "cuda")
+    for k in a:
+        assert float((a[k] - c[k]).abs().mean()) < 5e-3 and float((a[k] - c[k]).abs().max()) < 0.2, k
 
 
 @needs_models

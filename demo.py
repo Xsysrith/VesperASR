@@ -3,7 +3,7 @@
     python demo.py [models]               microphone (Ctrl+C to quit)
     python demo.py [models] --wav FILE    your own 16 kHz recording, played in real time (--fast: unpaced)
 
-Every preset sends early and starts the reply separately; `--preset` picks one (default "balanced").
+Every preset sends early and starts the reply separately; `--preset` picks one (default "balanced"), or `--threshold 0.5` swaps them for one hold-or-complete threshold.
 Press h in the demo for what the screen shows and for the keys; `--help` lists the options. NO_COLOR=1 gives plain text.
 """
 import argparse
@@ -40,7 +40,7 @@ def enable_ansi():
         handle, mode = ctypes.c_void_p(k.GetStdHandle(-11)), ctypes.c_ulong()
         k.GetConsoleMode(handle, ctypes.byref(mode))
         k.SetConsoleMode(handle, mode.value | 4)
-    except Exception:
+    except Exception:                  # the colours are optional
         pass
 
 
@@ -252,8 +252,8 @@ HELP   h or Esc to close
 
 YOU
   Your words: blue = normal, red = whispered; [600 ms] marks a pause.
-  risk   the chance that you are about to go on, shown while you pause. The turn is sent early; the reply starts
-         once the risk is left of |, which drifts right the longer you stay silent (3 s at most).
+  reply  how close the turn model is to letting the reply start, shown while you pause. The turn is sent early; the
+         reply starts when the bar is full (a second estimate can release it sooner), 3 s at most.
 
 AGENT   (simulated: no model, no sound; its lines sit under your turn)
   A send starts it: LLM first token, then tokens at a fixed rate; each finished sentence goes to the TTS.
@@ -339,6 +339,8 @@ class Screen:
 
     def cycle_profile(self, stream, step):
         names = list(PRESETS)
+        if self.profile not in names:                    # --threshold has no presets
+            return
         self.profile = names[(names.index(self.profile) + step) % len(names)]
         stream.policy.set_preset(self.profile)           # changes the settings, keeps the state of the open turn
 
@@ -520,7 +522,7 @@ class Screen:
             lines.append(dim("    green = said before you cut in, dim = never said"))
         return lines
 
-    def status(self, stream, t, risk, threshold):
+    def status(self, stream, t, progress):
         policy = stream.policy
         silence = (t - (stream.last_voiced + 1) * FR) if stream.last_voiced >= 0 else 0.0
         open_turn = self.words or stream.open_word
@@ -532,21 +534,20 @@ class Screen:
         if stream.vad_prob[0] > 0.5 or policy.silence_s == 0:
             return cyan("you are talking")
         if policy.sent:
-            if risk < threshold and silence < 3.0:
-                return yellow(f"paused {ms(silence)}, sent to the agent; not sure you are done yet (ready {risk:.2f} of the {threshold:.2f} it needs): reply held, 3 s at most")
+            if progress < 1.0 and silence < 3.0:
+                return yellow(f"paused {ms(silence)}, sent to the agent; not sure you are done yet: reply held, 3 s at most")
             return dim("already sent: waiting for you to speak again")
         if not open_turn:
             return dim("heard a sound but no words: nothing to send")
         return yellow(f"paused {ms(silence)}, not sent yet: waiting, 3 s at most")
 
     def footer(self, stream, lag):
-        policy, w = stream.policy, self.width
+        w = self.width
         counts = (f"{self.sends} LLM calls, {self.dropped} dropped silently before the commit, {self.cuts} talk-overs, "
                   f"{self.cancels - self.dropped} other cancels ({self.merged} merged), {self.backchannels} backchannels")
         lines = [dim("-" * w),
                  dim(counts) + (yellow(f"   running {ms(lag)} behind") if lag > 1.0 else ""),
-                 bold("TURN MODEL") + dim("  (real) ") + bold(self.profile) + dim(" (p): sends at ") + bold(f"{policy.threshold:.2f}")
-                 + dim(f" confidence, replies at {policy.reply_threshold:.2f}, 3 s max   sent-word colour: ") + bold(self.granularity) + dim(" (w)")]
+                 bold("TURN MODEL") + dim("  (real) ") + bold(self.profile) + dim((" (p)" if self.profile in PRESETS else "") + "  3 s max  word colour: ") + bold(self.granularity) + dim(" (w)")]
         if self.agent:
             lines += [bold("SIMULATED PIPELINE") + dim("  (simulated) starts at the send, reply held until the commit"),
                       "  " + dim("LLM  first token ") + bold(ms(self.agent.ttft)) + dim("   writes ") + bold(f"{self.agent.tok_rate:g} tokens/s") + dim("      keys 1/2 and 3/4"),
@@ -572,8 +573,9 @@ class Screen:
         stream.tts_playing = dt is not None and self.run_agent.playing(dt)
 
         policy = stream.policy
-        risk = 1.0 - (stream.risk[-1] if stream.risk else 1.0)                       # how ready the reply is
-        threshold = policy.reply_threshold
+        ready = 1.0 - (stream.risk[-1] if stream.risk else 1.0)
+        point = getattr(policy, "reply_threshold", None) or policy.eot_threshold
+        progress = min(ready / point, 1.0)                                           # towards the point where the reply starts
         self.words = [x for x in self.words if any(x is w for w, _ in stream.utt)]       # drop words the runtime discarded
         said = [heat(whisper_heat(x.whisper), x.text) for x in self.words]
         if stream.open_word:
@@ -582,14 +584,14 @@ class Screen:
         if len(said) > 3:
             said = [dim("... earlier words of this turn ...")] + said[-2:]
         if (self.words or stream.open_word or policy.sent) and policy.silence_s >= 0.24:
-            meter = dim("ready to reply ") + f"[{bar(risk, 20, threshold)}] {risk:.2f}" + dim("  how sure it is that you are done; replies at |")
+            meter = dim("reply ") + f"[{bar(progress, 20, 1.0)}] {progress:.0%}"
         else:
-            meter = dim("ready to reply: shown while you pause")
+            meter = dim("reply: shown while you pause")
         rule = dim("-" * self.width)
         lines = [bold("VesperASR") + dim("   talk, pause, try a whisper"), rule,
                  bold("YOU    ") + dim("word colour: ") + heat(0.0, "blue = normal") + dim("  ") + heat(1.0, "red = whispered"),
                  *["       " + x for x in (said or [dim("...")])],
-                 "       " + self.status(stream, t, risk, threshold),
+                 "       " + self.status(stream, t, progress),
                  "       " + meter,
                  rule,
                  bold("CONVERSATION") + dim("   you, and the simulated agent under each of your turns"),
@@ -673,13 +675,15 @@ def open_mic(device, blocks):
     """start capture at 16 kHz, or at the device's own rate with linear resampling"""
     import sounddevice as sd
     error = None
-    for rate in (16000, int(sd.query_devices(device, "input")["default_samplerate"])):
-        def callback(x, frames, when, status, rate=rate):
-            y = x[:, 0].astype(np.float32)
-            if rate != 16000:
-                y = np.interp(np.linspace(0, len(y) - 1, int(len(y) * 16000 / rate)), np.arange(len(y)), y).astype(np.float32)
-            blocks.put(y)
+    for rate in (16000, None):                               # None: the device's default rate
         try:
+            rate = rate or int(sd.query_devices(device, "input")["default_samplerate"])
+
+            def callback(x, frames, when, status, rate=rate):
+                y = x[:, 0].astype(np.float32)
+                if rate != 16000:
+                    y = np.interp(np.linspace(0, len(y) - 1, int(len(y) * 16000 / rate)), np.arange(len(y)), y).astype(np.float32)
+                blocks.put(y)
             mic = sd.InputStream(samplerate=rate, channels=1, dtype="float32", device=device, blocksize=int(rate * BLOCK_S), callback=callback)
             mic.start()
             return mic
@@ -688,12 +692,30 @@ def open_mic(device, blocks):
     raise SystemExit(f"could not open the microphone: {error}\nList devices with --list-devices, pick one with --device N, or use --wav FILE.")
 
 
+def at_least(low):
+    def number(text):
+        x = float(text)
+        if not low <= x < float("inf"):
+            raise argparse.ArgumentTypeError(f"must be {low:g} or more")
+        return x
+    return number
+
+
+def probability(text):
+    x = float(text)
+    if not 0.0 < x < 1.0:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return x
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="VesperASR live demo (the LLM and TTS are simulated).")
     ap.add_argument("models", nargs="?", default="models", help="folder holding the release files (default: models)")
     ap.add_argument("--wav", help="read a 16 kHz recording instead of the microphone")
     ap.add_argument("--fast", action="store_true", help="with --wav: do not pace to real time")
-    ap.add_argument("--preset", choices=PRESETS, default="balanced", help="how eager to send and reply (default: balanced)")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--preset", choices=PRESETS, default="balanced", help="how eager to send and reply (default: balanced)")
+    how.add_argument("--threshold", type=probability, help="hold or complete at this end-of-turn probability instead of a preset")
     ap.add_argument("--lang", default="en-US", help="ASR language (default: en-US)")
     where = ap.add_mutually_exclusive_group()
     where.add_argument("--gpu", action="store_true", help="force the GPU (default: used if torch sees one)")
@@ -701,10 +723,10 @@ def parse_args(argv=None):
     ap.add_argument("--device", type=int, help="microphone index")
     ap.add_argument("--list-devices", action="store_true", help="list audio devices and exit")
     ap.add_argument("--no-agent", action="store_true", help="turn the simulated agent off")
-    ap.add_argument("--ttft", type=float, default=400, help="simulated LLM first token, ms")
-    ap.add_argument("--tok-rate", type=float, default=50, help="simulated LLM tokens per second")
-    ap.add_argument("--tts-latency", type=float, default=250, help="simulated TTS first audio, ms")
-    ap.add_argument("--speak-rate", type=float, default=2.6, help="simulated speech, words per second")
+    ap.add_argument("--ttft", type=at_least(0), default=400, help="simulated LLM first token, ms")
+    ap.add_argument("--tok-rate", type=at_least(5), default=50, help="simulated LLM tokens per second")
+    ap.add_argument("--tts-latency", type=at_least(0), default=250, help="simulated TTS first audio, ms")
+    ap.add_argument("--speak-rate", type=at_least(0.5), default=2.6, help="simulated speech, words per second")
     return ap.parse_args(argv)
 
 
@@ -714,8 +736,8 @@ def main():
         import sounddevice as sd
         print(sd.query_devices())
         return
-    if not any(Path(args.models).rglob("encoder_taps_mixed_int8_fp16w.onnx")):
-        raise SystemExit(f"no model files in '{args.models}'. Download them with\n  python get_models.py {args.models}\nthen: python demo.py {args.models}")
+    if not any(Path(args.models).rglob("decoder.int8.onnx")):
+        raise SystemExit(f"no model files in '{args.models}'. Download them with\n  python get_models.py {args.models}   (add --cpu without an NVIDIA GPU)\nthen: python demo.py {args.models}")
     if args.wav:
         import soundfile as sf
         if not Path(args.wav).is_file():
@@ -726,13 +748,14 @@ def main():
 
     print("loading the models ...", flush=True)
     import vesperasr as V
-    profile = args.preset
+    profile = args.preset if args.threshold is None else f"threshold {args.threshold:g}"
     whisper = any(Path(args.models).rglob("vespervocalization_int8.pt"))    # optional (get_models.py --no-whisper): words then stay blue
     try:
         runtime = V.VesperASR(args.models, device="cuda" if args.gpu else "cpu" if args.cpu else "auto", lang=args.lang, vocalization=whisper)
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         raise SystemExit(str(e))
-    stream = runtime.stream(profile, standby=4.0, duck=True)
+    turn = {} if args.threshold is None else dict(policy="threshold", eot_threshold=args.threshold)
+    stream = runtime.stream(args.preset, standby=4.0, duck=True, **turn)
 
     blocks, keys = queue.Queue(), queue.Queue()
     if args.wav:

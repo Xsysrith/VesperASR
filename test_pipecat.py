@@ -195,13 +195,14 @@ class FailingStream(ScriptedStream):
         raise RuntimeError("CUDA error: out of memory")
 
 
-def test_a_runtime_failure_is_reported_as_a_fatal_error_and_audio_stops_queueing():
-    from pipecat.frames.frames import ErrorFrame
+def test_a_runtime_failure_is_reported_cancels_the_pipeline_and_audio_stops_queueing():
+    from pipecat.frames.frames import CancelWorkerFrame, ErrorFrame
     svc = VesperASRSTTService(ScriptedRuntime(FailingStream()))
     pcm = np.zeros(320, np.int16).tobytes()
     _, up = asyncio.run(run_test(svc, frames_to_send=[InputAudioRawFrame(pcm, 16000, 1) for _ in range(20)]))
     errors = [f for f in up if isinstance(f, ErrorFrame)]
-    assert errors and errors[0].fatal and "out of memory" in errors[0].error
+    assert errors and "out of memory" in errors[0].error
+    assert any(isinstance(f, CancelWorkerFrame) for f in up)
     assert len(svc._audio) == 0
 
 

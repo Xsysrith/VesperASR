@@ -30,6 +30,7 @@ from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     CancelFrame,
+    CancelWorkerFrame,
     EndFrame,
     Frame,
     InputAudioRawFrame,
@@ -130,10 +131,11 @@ class VesperASRSTTService(EagerEndOfTurnSTTServiceMixin, STTService):
         self._worker = self.create_task(self._run())
 
     async def _fail(self, what, e):
-        """report a runtime failure upstream as fatal and stop taking audio; the call ends through Pipecat's error handling"""
+        """report a runtime failure upstream, stop taking audio and cancel the pipeline"""
         self._stream = None
         self._audio.clear()
-        await self.push_error(f"{self}: VesperASR {what}: {type(e).__name__}: {e}", exception=e, fatal=True)
+        await self.push_error(f"{self}: VesperASR {what}: {type(e).__name__}: {e}", exception=e, force_treat_as_permanent=True)
+        await self.push_frame(CancelWorkerFrame(), FrameDirection.UPSTREAM)
 
     async def stop(self, frame: EndFrame):
         """the call ended normally: push the audio still queued, then end the user's turn with what they said last"""

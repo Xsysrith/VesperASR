@@ -1,8 +1,9 @@
 {
- "name": "VesperASR-0.7B-EOU",
+ "name": "VesperASR-Adaptive-EOU",
  "project": "VesperASR",
- "title": "VesperASR-0.7B-EOU: NVIDIA Nemotron 3.5 ASR Streaming 0.6B (frozen) plus VesperASR heads; EOU = end of utterance",
- "version": "1.0.1",
+ "title": "VesperASR-Adaptive-EOU: NVIDIA Nemotron 3.5 ASR Streaming 0.6B (frozen) plus VesperASR heads; EOU = end of utterance",
+ "version": "1.0.2",
+ "release": "1.0.3",
  "author": "Xhaiden Anderson",
  "author_handle": "Xsysrith",
  "contact": "Xsysrith@gmail.com",
@@ -11,7 +12,7 @@
   "backbone_files": "OpenMDW-1.1 (NVIDIA Nemotron 3.5 ASR Streaming 0.6B): decoder, joiner and encoder files in models/; text in LICENSE-OpenMDW-1.1",
   "silero_vad": "MIT (Silero Team): assets/silero_vad_16k_op15.onnx"
  },
- "created": "2026-12-06",
+ "created": "2026-12-13",
  "precision": "int8",
  "backbone": "NVIDIA Nemotron streaming ASR (frozen), read through encoder taps",
  "backbone_params": 637997356,
@@ -23,38 +24,43 @@
  "components": [
   {
    "component": "vesperturn",
-   "component_params": 76095508
-  },
-  {
-   "component": "vesperturn-decision-branch",
-   "component_params": 22023520
+   "component_params": 19727289
   },
   {
    "component": "vespersend",
-   "component_params": 28818
+   "component_params": 57902
   },
   {
    "component": "vespervocalization",
    "component_params": 2163
   }
  ],
- "total_params": 736147365,
- "heads_params": 98150009,
+ "total_params": 657784710,
+ "heads_params": 19787354,
  "data": {
   "included": "none: this release contains no training data or datasets",
   "train": "OtoSpeech 280 h + Open Yap 1k",
   "turn_labels": "Gemma 4 12B-it ratings, extended by a classifier",
-  "branch_targets": "Outcomes of recorded conversations, pause explanations, ideal-wait ratings and a sentence-completeness score labelled by Gemma and Qwen from the words and the later audio (training only; no text model at inference)"
+  "outcome_targets": "Outcomes of recorded conversations, pause kinds and ideal-wait ratings labelled by language models from the words and the later audio (training only; no text model at inference)"
  },
  "runtime": {
   "vad": "Silero (the heads' own input)",
-  "send_policy": "two stages from the decision branch outputs: a send (hand the words to the LLM) and a commit (start talking), both per preset; 0.16 s floor, 3 s cap; or, with policy='threshold', both at once where the end-of-turn probability reaches a set threshold (vesper_send_policy.py)",
-  "gpu_encoder": "encoder_taps_gpu.onnx: the encoder graph rewritten for CUDA graphs (same weights, read from the encoder file); used on a GPU, with the plain encoder as the fallback"
+  "send_policy": "two stages from VesperTurn's outputs: a send (hand the words to the LLM; early unless the pause reads as unfinished) and a commit (start talking, helped by a backstop estimate of whether the user goes on), both per preset; 0.16 s floor, 3 s cap; or, with policy='threshold', both at once where the end-of-turn probability reaches a set threshold (vesper_send_policy.py)",
+  "gpu_encoder": "encoder_taps_gpu.onnx: the encoder graph rewritten for CUDA graphs (same weights, read from the encoder file); used on a GPU, with the plain encoder as the fallback",
+  "cpu_encoder": "encoder_taps_cpu.onnx: the encoder with its float16 matrix weights as 8-bit blocks (make_cpu_encoder.py); used when the encoder runs on a CPU"
  },
  "files": {
   "decoder.int8.onnx": {
    "bytes": 14978905,
    "sha256": "7850885911edfa6bee731a210d2b38f9608591a502a806c3f94b255f3ccd507b"
+  },
+  "encoder_taps_cpu.onnx": {
+   "bytes": 42699122,
+   "sha256": "a2a7a557567b2cc48c4d7d23dcc7124414391a5d971f9b2b74f8d1f8225493f9"
+  },
+  "encoder_taps_cpu.onnx.data": {
+   "bytes": 718444032,
+   "sha256": "a7cfdc2a69e8f959ee0586807bbd11763b01b3eb151163e55c1c5764f9f5ec83"
   },
   "encoder_taps_gpu.onnx": {
    "bytes": 43165409,
@@ -73,20 +79,32 @@
    "sha256": "077adc9361d000f7e72748337122eb9d90a1efa5e23d75dfa1d313d5509840f7"
   },
   "vespersend.pt": {
-   "bytes": 153597,
-   "sha256": "2d241b4854f827d0f8eb89fd0546b6d44f077954a56ceb1ae52e7b1438390d3d"
-  },
-  "vesperturn_branch_int8.pt": {
-   "bytes": 22505793,
-   "sha256": "6b4352ae388310025c50cf0f57c38be164c2206eea2dedd3674ae8df62df81b0"
+   "bytes": 278287,
+   "sha256": "35dcd090ccc798b8d2c5dbe9a8d65cea4dc8f5c31c5e521db13076579e014d5b"
   },
   "vesperturn_int8.pt": {
-   "bytes": 77791211,
-   "sha256": "47c14434b5faf8c19383e45d92135df146209734be94eaa4c6090af85540288b"
+   "bytes": 20508979,
+   "sha256": "2313262aa84352a26791636241e2beba95c22c9ee7f1c350de776074d9d2c337"
   },
   "vespervocalization_int8.pt": {
    "bytes": 18067,
-   "sha256": "97185bc93b444a6ba825b64c16717d5a88885ae9d2f46705ef624de8595bc268"
+   "sha256": "d1a93a86bc7cc87f4657645b157d7fe6a0a241d0157becb6785672942523a4f1"
+  },
+  "turnbench_twoside_int8.pt": {
+   "bytes": 180703,
+   "sha256": "417380d1403ae49cf74e913eb61a0c944a2611dcf898b0b0b50fb79871eb2605"
   }
- }
+ },
+ "gpu_only": [
+  "encoder_taps_gpu.onnx",
+  "encoder_taps_mixed_int8_fp16w.onnx",
+  "encoder_taps_mixed_int8_fp16w.onnx.data"
+ ],
+ "cpu_only": [
+  "encoder_taps_cpu.onnx",
+  "encoder_taps_cpu.onnx.data"
+ ],
+ "benchmark_only": [
+  "turnbench_twoside_int8.pt"
+ ]
 }

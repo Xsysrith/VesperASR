@@ -14,15 +14,17 @@ What your application supplies: the LLM, the TTS, and a microphone signal that d
 cancellation of the browser, phone or call platform). VesperASR does no echo cancellation.
 
 Only the user's audio is encoded: Silero VAD (32 ms), an 80-bin log-mel (20 ms) and the Nemotron streaming encoder (560 ms chunks, ONNX), whose taps
-9/12/14/16 are int8-quantised and PCA-compressed. The VesperTurn ensemble (4 W8A8 members) with its decision branch turns those into, every
+9/12/14/16 are int8-quantised and PCA-compressed. VesperTurn (one 20M-parameter int8 network) turns those into, every
 20 ms: the chance the floor passes now (end of turn), that the user is interrupting, what kind of pause this is, whether they will speak again, and
 whether an answer now is worth the risk. vesper_send_policy turns that into Send (hand the words to the LLM), Commit (start talking) and Cancel;
 the VesperVocalization head labels each word whispered or normal from tap 9.
 """
 import bisect
 import collections
+import contextlib
 import math
 import os
+import threading
 import unicodedata
 import warnings
 from dataclasses import dataclass
@@ -30,22 +32,24 @@ from pathlib import Path
 
 import numpy as np
 from vesper_hist import Frames, Hist
-from vesper_send_policy import EOT_THRESHOLD, SendPolicy, ThresholdPolicy
+from vesper_send_policy import EOT_THRESHOLD, SIGNALS, SendPolicy, ThresholdPolicy, end_of_turn_probability
 from vesper_vocalization import pool_word_logits
 
 HERE = Path(__file__).resolve().parent
-warnings.filterwarnings("ignore", message="TypedStorage is deprecated")     # torch.load of the head bundles; harmless
+warnings.filterwarnings("ignore", message="TypedStorage is deprecated")     # raised while loading the head files; harmless
 FR = 0.02                    # head frame: 20 ms
 CHUNK_S = 0.56               # encoder chunk: 7 frames of 80 ms
 RULE_D, RULE_GAP = 0.5, 0.3
-NHOR = 12                    # resume-risk horizons per speaker: 6 .. 150 frames (0.12 .. 3 s); the last one (3 s) is the risk the policy reads
 DIALOGUE_ACTS = ("turn", "backchannel", "floor_take", "no_floor_take")
 WIN = 1500                   # frames of context the heads were trained and scored with (30 s)
+PROBE_STEPS = (2, 4, 6)      # the turn model reads probes of the filling chunk made this many 80 ms steps into it
+PROBE_ONSET, PROBE_TRAIL = 50, 150      # frames: probes run in the first 1 s of speech and the first 3 s of quiet after it
+MAX_PUSH = 16000             # longer pushes are fed in pieces, so every probe still finds the encoder state of its chunk
 BLANK = 13087
 # the encoder takes a language prompt (index into the model's prompt dictionary); 'auto' lets the model pick the language and switch between them. The heads were trained on en-US encoder features
 PROMPTS = {"en-US": 0, "en": 0, "en-GB": 1, "es": 3, "es-ES": 2, "zh": 4, "hi": 6, "ar": 7, "fr": 8, "de": 9, "ja": 10, "ru": 11, "pt": 13, "pt-BR": 12, "ko": 14, "it": 15, "nl": 16, "pl": 17, "tr": 18, "uk": 19, "auto": 101}
-__version__ = "1.0.2"
-MODELS_VERSION = "1.0.1"       # the model files this code runs, as stored in their metadata (checked at load); also the release get_models.py downloads
+__version__ = "1.0.3"
+MODELS_VERSION = "1.0.2"       # the model files this code runs, as stored in their metadata (checked at load); also the release get_models.py downloads
 PHASES = (0,)                 # staggered encoder phases in 80 ms steps: a second encoder pass on the audio delayed by 4 x 80 ms releases a chunk 320 ms apart from the first,
                              # so the heads always read a meaning feature at most 240 ms old (instead of up to 560 ms); (0,) = a single encoder pass
 
@@ -142,6 +146,18 @@ class Mel80:
 
 
 # ---------------------------------------------------------------------------------------------------------------------- encoder + ASR
+class Probe:
+    """what a probe of the still-filling chunk saw (see `Backbone.probe`)"""
+    __slots__ = ("j", "frame0", "n", "covers", "t_s", "codes", "tap9", "tokens", "pending")
+
+    def __init__(self, chunk, frame0, n, covers, t_s):
+        self.j, self.frame0, self.n = chunk, frame0, n      # chunk index, first encoder frame of the probed tail, frames in it
+        self.covers, self.t_s = covers, t_s                 # audio seconds the probe saw, stream time it was made
+        self.codes = self.tap9 = None                       # int8 codes for the turn model, raw tap 9 for the whisper head
+        self.tokens = []                                    # [(piece_id, frame, t_s)], filled when the words are decoded
+        self.pending = None                                 # decoder inputs still to be decoded
+
+
 class Backbone:
     """Nemotron cache-aware streaming encoder (ONNX) + greedy RNN-T decode, one instance per audio channel.
     Chunking follows NeMo's streaming buffer: chunk 0 = 49 mel frames, then 9 frames of left context + 56 new ones, a last chunk only if it has >= 8 new frames (>= 12 when it is also the first)."""
@@ -154,7 +170,7 @@ class Backbone:
         self.cc = np.zeros((1, 24, 56, 1024), np.float32); self.ct = np.zeros((1, 24, 1024, 8), np.float32); self.cl = np.zeros(1, np.int64)
         self.mel = np.zeros((0, 128), np.float32); self.used = 0; self.j = 0           # buffered mel frames, consumed frames (global), chunk index
         self.base = 0                                                                  # global index of mel[0]
-        self.snaps = {}; self.rel_all = Hist(); self._pc = {}                              # state before each recent chunk, release time of every chunk, probe cache
+        self.snaps = {}; self.rel_all = Hist(); self._probes = {}; self._probe_warned = False                              # state before each recent chunk, chunk release times, cached probes
         self.codes, self.tap9, self.release = Hist(), [], Hist()                       # int8 (7, 256) per chunk, raw tap 9, chunk release time (old chunks are dropped by `trim`, indices stay absolute)
         self.fo = 0                                                                    # absolute index of the first tap frame still held in `codes`
         self.enc_frames = 0; self.tokens = Hist()                                          # [(piece_id, global 80 ms frame, chunk release s)]
@@ -204,11 +220,7 @@ class Backbone:
         if n <= 0:
             return
         taps = [o[5 + k][0, :n] for k in range(4)]
-        z = []
-        for k in range(4):
-            q = np.clip(np.round(taps[k] / self.tscale[k]), -127, 127) * self.tscale[k]       # per-channel int8 tap
-            z.append((q - self.mean[k]) @ self.W[k])
-        self.codes.append(np.clip(np.round(np.concatenate(z, 1) / self.pscale), -127, 127).astype(np.int8))
+        self.codes.append(self._code(taps))
         if self.keep_tap9:
             self.tap9.append(taps[0])
         if quiet and n == 7:
@@ -218,6 +230,25 @@ class Backbone:
             self._decode(enc[:, :, :n], release)
         else:
             self.enc_frames += n
+
+    def _code(self, taps):
+        """the four encoder taps as the (frames, 256) int8 codes the turn model reads"""
+        z = []
+        for k in range(4):
+            q = np.clip(np.round(taps[k] / self.tscale[k]), -127, 127) * self.tscale[k]       # per-channel int8 tap
+            z.append((q - self.mean[k]) @ self.W[k])
+        return np.clip(np.round(np.concatenate(z, 1) / self.pscale), -127, 127).astype(np.int8)
+
+    def tail_codes(self, j, k):
+        """codes of the last four encoder frames of the probe k x 80 ms into filling chunk j (earlier places repeat the oldest);
+        None when there is no probe to trust: no state for that chunk, or the chunk before it was skipped on standby"""
+        if j - 1 >= len(self.skip_flags) or (j - 1 >= self.skip_flags.o and self.skip_flags[j - 1]):
+            return None
+        r = self.probe(j * CHUNK_S - 0.07 + 0.08 * k, words=False)
+        if r is None or r.j != j or r.codes is None:
+            return None
+        c = r.codes[-4:]
+        return np.concatenate([np.repeat(c[:1], 4 - len(c), 0), c])
 
     def trim(self, keep_frame, keep_chunks=64):
         """forget what nothing will read again: tap frames before `keep_frame` (whole chunks only), consumed tokens (the caller trims those), and the old release times"""
@@ -234,51 +265,64 @@ class Backbone:
         o = self.dec.run(None, {"targets": np.array([[tok]], np.int32), "target_length": np.array([1], np.int32), "states.1": h, "onnx::Slice_3": c})
         return o[0], ((o[2], o[3]) if len(o) > 3 else (o[2], c))
 
-    def probe(self, t_s):
-        """Provisional transcript tail at stream time t_s, without touching the committed state: the chunk that is still filling is encoded from what has arrived
-        (80 ms steps, from the cache as it stood when t_s began) and its tokens are decoded from a copy of the decoder state. This is what lets a send be judged
-        complete ~0.2 s after the last word instead of waiting for the 560 ms chunk to close. Returns None, or an object with .tokens [(piece_id, frame, t_s)],
-        .tap9, .covers (audio seconds the probe saw), .frame0 (first encoder frame of the tail) and .n"""
-        j = self.rel_all.o + bisect.bisect_right(self.rel_all.a, t_s + 1e-9)
-        st = self._state() if j >= self.j else self.snaps.get(j)
-        if st is None:
+    def probe(self, t_s, words=True):
+        """A provisional look at the chunk that is still filling, as of stream time t_s. The committed state is not touched: the audio that
+        has arrived (in 80 ms steps) is encoded from the cache as it stood when t_s began. This lets a send be judged complete about 0.2 s
+        after the last word instead of when the 560 ms chunk closes. words=False skips the transcript decode (the turn model reads only the
+        codes). Returns a `Probe`, or None when there is nothing new to look at"""
+        chunk = self.rel_all.o + bisect.bisect_right(self.rel_all.a, t_s + 1e-9)
+        state = self._state() if chunk >= self.j else self.snaps.get(chunk)
+        if state is None:
             return None
-        cc, ct, cl, h, c, g, nxt, encf, used = st
-        need = 49 if j == 0 else 56
-        F = int((t_s * 16000 - 256) // 160) + 1                                     # complete mel frames at t_s
-        real = min(min(F, self.base + len(self.mel)) - used, need - 1)           # mel frames that have actually arrived past the committed ones
-        if real < 4:
+        cache_channel, cache_time, cache_len, h, c, dec_out, dec_next, frame0, used = state
+        need = 49 if chunk == 0 else 56
+        arrived = int((t_s * 16000 - 256) // 160) + 1                                  # complete mel frames at t_s
+        fresh = min(min(arrived, self.base + len(self.mel)) - used, need - 1)          # mel frames past the committed ones
+        if fresh < 4:
             return None
-        new = min(-(-real // 8) * 8, (need - 1) // 8 * 8)                       # the encoder strides 8 frames: a partial block is padded with copies of the last frame (what follows a word is silence)
-        real = min(real, new)
-        key = (j, real)
-        if key in self._pc:
-            return self._pc[key]
-        lo = used - (0 if j == 0 else 9) - self.base
-        m = self.mel[lo:used + real - self.base]
-        if real < new:
-            m = np.concatenate([m, np.repeat(m[-1:], new - real, 0)])
-        x = np.ascontiguousarray(m.T[None], np.float32)
-        try:
-            o = self.enc.run(None, {"audio_signal": x, "length": np.array([x.shape[2]], np.int64), "cache_last_channel": cc, "cache_last_time": ct,
-                                    "cache_last_channel_len": cl, "prompt_index": self.prompt})
-        except Exception:
-            return None
-        enc, n = o[0], int(o[1][0])
-        r = type("Probe", (), {})(); r.tokens = []; r.tap9 = None; r.covers = (used + real) * 0.01; r.frame0 = encf; r.n = max(n, 0); r.j = j
-        if n > 0:
-            r.tap9 = o[5][0, :n]
-            for i in range(n):
-                for _ in range(5):
-                    k = int(self.joi.run(None, {"encoder_outputs": enc[:, :, i:i + 1], "decoder_outputs": g})[0].reshape(-1).argmax())
-                    if k == BLANK:
-                        break
-                    r.tokens.append((k, encf + i, t_s)); h, c = nxt
-                    g, nxt = self._dec_s(k, h, c); h, c = nxt
-        if len(self._pc) > 64:
-            self._pc.clear()
-        self._pc[key] = r
-        return r
+        padded = min(-(-fresh // 8) * 8, (need - 1) // 8 * 8)                          # the encoder strides 8 frames; a partial block repeats the last frame
+        fresh = min(fresh, padded)
+        key = (chunk, fresh)
+        probe = self._probes.get(key)
+        if probe is None:
+            first = used - (0 if chunk == 0 else 9) - self.base
+            mel = self.mel[first:used + fresh - self.base]
+            if fresh < padded:
+                mel = np.concatenate([mel, np.repeat(mel[-1:], padded - fresh, 0)])
+            audio = np.ascontiguousarray(mel.T[None], np.float32)
+            feeds = {"audio_signal": audio, "length": np.array([audio.shape[2]], np.int64), "cache_last_channel": cache_channel,
+                     "cache_last_time": cache_time, "cache_last_channel_len": cache_len, "prompt_index": self.prompt}
+            try:
+                out = self.enc.probe(feeds) if hasattr(self.enc, "probe") else self.enc.run(None, feeds)     # the CUDA graph takes probes too
+            except Exception as error:                                                 # a probe is optional: the closed chunk still carries the words
+                if not self._probe_warned:
+                    self._probe_warned = True
+                    warnings.warn(f"an encoder probe failed ({type(error).__name__}: {error}); the stream continues without it", RuntimeWarning, stacklevel=2)
+                return None
+            n = max(int(out[1][0]), 0)
+            probe = Probe(chunk, frame0, n, (used + fresh) * 0.01, t_s)
+            if n:
+                probe.codes = self._code([out[5 + i][0, :n] for i in range(4)])
+                probe.tap9 = out[5][0, :n]
+                probe.pending = (out[0][:, :, :n], h, c, dec_out, dec_next)
+            if len(self._probes) > 64:
+                self._probes.clear()
+            self._probes[key] = probe
+        if words and probe.pending is not None:
+            self._decode_probe(probe)
+        return probe
+
+    def _decode_probe(self, probe):
+        """greedy RNN-T decode of a probe's frames, on a copy of the decoder state"""
+        enc, h, c, dec_out, dec_next = probe.pending
+        for i in range(enc.shape[2]):
+            for _ in range(5):
+                token = int(self.joi.run(None, {"encoder_outputs": enc[:, :, i:i + 1], "decoder_outputs": dec_out})[0].reshape(-1).argmax())
+                if token == BLANK:
+                    break
+                probe.tokens.append((token, probe.frame0 + i, probe.t_s)); h, c = dec_next
+                dec_out, dec_next = self._dec_s(token, h, c); h, c = dec_next
+        probe.pending = None
 
     def push(self, mel_frames, final=False, dur_s=None):
         self.mel = np.concatenate([self.mel, mel_frames])
@@ -378,98 +422,6 @@ class WordStream:
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- the heads
-class QLin:
-    """W8A8 layer as trained: per-output-channel int8 weights, per-tensor static int8 activations, fp32 accumulate"""
-
-    def __init__(self, d, dev="cpu"):
-        w = d["w"].float(); self.w = (w * d["w_scale"].float().reshape(-1, *([1] * (w.dim() - 1)))).to(dev)
-        self.a = float(d["a_scale"]); self.b = d["bias"].float().to(dev)
-
-    def q(self, x):
-        import torch
-        return torch.clamp(torch.round(x / self.a), -127, 127) * self.a
-
-    def __call__(self, x):
-        import torch.nn.functional as F
-        return F.linear(self.q(x), self.w, self.b)
-
-    def conv(self, x):
-        import torch.nn.functional as F
-        return F.conv1d(self.q(x), self.w, self.b)
-
-
-def _rope(x, cos, sin):
-    import torch
-    x1, x2 = x[..., ::2], x[..., 1::2]
-    return torch.stack([x1 * cos - x2 * sin, x1 * sin + x2 * cos], -1).flatten(-2)
-
-
-class Member:
-    """one VesperTurn ensemble member, run causally with a key/value cache and conv states (equal to running the model over the last WIN frames)"""
-    d, H, L = 384, 6, 10
-
-    def __init__(self, m, dev="cpu"):
-        self.dev = dev; self.q = {k: QLin(v, dev) for k, v in m["int8"].items()}; self.f = {k: v.float().to(dev) for k, v in m["float"].items()}
-        self.mu, self.sd = m["mel_mu"].float().to(dev), m["mel_sd"].float().to(dev); self.hd = self.d // self.H
-        import torch
-        self.inv = 1.0 / (10000 ** (torch.arange(0, self.hd, 2).float() / self.hd)).to(dev)       # float32, as in training
-        self.reset()
-
-    def reset(self):
-        self.set_state(self.new_state())
-
-    def new_state(self):
-        import torch
-        return ([torch.zeros(2, 80, 2, device=self.dev), torch.zeros(2, self.d, 2, device=self.dev)], [None] * self.L, 0)
-
-    def get_state(self):
-        return (self.cs, self.kv, self.pos)
-
-    def set_state(self, st):
-        self.cs, self.kv, self.pos = st
-
-    def ln(self, x, n):
-        import torch.nn.functional as F
-        return F.layer_norm(x, (x.shape[-1],), self.f[n + ".weight"], self.f[n + ".bias"])
-
-    def step(self, mel_u8, vad, stf, nem):
-        """mel_u8 (2,n,80) float of the uint8 codes, vad (n,2) in 0..1, stf (n,10), nem (n,1026) -> logits: ev (n,4) EOT spk0/spk1, INT spk0/spk1; aux (n,16); wtc (n,24) resume-within-h per speaker; dec (n,4) offset/completeness per speaker"""
-        import torch, torch.nn.functional as F
-        n = mel_u8.shape[1]
-        with torch.no_grad():
-            x = ((mel_u8 / 10.0 - 16.0) - self.mu) / self.sd
-            x[1] = 0.0                                                                             # mono-agent training: the agent's mel is zeroed after normalisation
-            for j, k in ((0, "mel_c.0.c"), (1, "mel_c.2.c")):
-                x = x.transpose(1, 2) if j == 0 else x
-                xx = torch.cat([self.cs[j], x], 2); self.cs[j] = xx[:, :, -2:]
-                x = F.gelu(self.q[k].conv(xx))
-            x = x.transpose(1, 2)                                                                  # (2, n, d)
-            e = self.q["enc.mel"](torch.cat([x[0], x[1]], -1))
-            e = e + self.q["enc.vad.2"](F.gelu(self.q["enc.vad.0"](torch.cat([vad, stf], -1))))
-            e = e + self.q["enc.nem.3"](F.gelu(self.q["enc.nem.1"](self.ln(nem, "enc.nem.0"))))
-            ang = torch.arange(self.pos, self.pos + n, dtype=torch.float32, device=self.dev)[:, None] * self.inv[None]
-            cos, sin = ang.cos(), ang.sin(); h = e[None]
-            for l in range(self.L):
-                p = f"blocks.{l}"
-                q, k, v = self.q[p + ".qkv"](self.ln(h, p + ".n1")).view(1, n, 3, self.H, self.hd).permute(2, 0, 3, 1, 4)
-                q, k = _rope(q, cos, sin), _rope(k, cos, sin)
-                if self.kv[l] is not None:
-                    k, v = torch.cat([self.kv[l][0], k], 2), torch.cat([self.kv[l][1], v], 2)
-                tc = k.shape[2] - n
-                i = torch.arange(n, device=self.dev)[:, None]; j = torch.arange(k.shape[2], device=self.dev)[None]
-                a = F.scaled_dot_product_attention(q, k, v, attn_mask=(j <= tc + i) & (j > tc + i - WIN))
-                self.kv[l] = (k[:, :, -WIN:], v[:, :, -WIN:])
-                h = h + self.q[p + ".o"](a.transpose(1, 2).reshape(1, n, self.d))
-                h = h + self.q[p + ".ff.2"](F.gelu(self.q[p + ".ff.0"](self.ln(h, p + ".n2"))))
-            self.pos += n
-            hn = self.ln(h, "nf")
-            ev = self.q["out.ev"](hn)[0]
-            ev = ev + F.pad(self.f["rule_w"] * stf[:, [4, 9]], (2, 0))
-            aux = self.q["out.aux"](hn)[0]
-            wtc = self.q["out.wtc"](hn)[0]; dec = self.q["out.dec"](hn)[0]
-        return ev, aux, wtc, dec
-
-
 class Struct:
     """causal VAD-geometry features per channel (speech, run, gap, overlap-at-onset, duration-rule flag), one 20 ms frame at a time"""
 
@@ -519,45 +471,142 @@ def nem_features(codes, t, phases=(0,)):
 
 
 def dialogue_act(aux_row, speaker, at="end"):
-    """one frame of the turn head's dialogue-act output (the members' mean of the per-group softmax, 16 values) as {act: probability};
+    """one frame of the turn head's dialogue-act output (the per-group softmax, 16 values) as {act: probability};
     at = "end" (what this speaker's speech ending is) or "onset" (what their speech starting is). Informational: nothing in the send path reads it"""
     g = (0 if at == "end" else 2) + speaker
     return dict(zip(DIALOGUE_ACTS, (float(x) for x in aux_row[4 * g:4 * g + 4])))
 
 
 class Turn:
-    """VesperTurn ensemble with its decision branch: per-frame dialogue acts and hazards (released heads), and the branch's turn outputs, each the mean over the 4 members.
-    The members are evaluated as one batched network (vesper_turn_batched.BatchedTurn); `Member` above is the equivalent per-member reference implementation."""
+    """VesperTurn over the recognizer's frames, its newest tail probe, the mel and the voice activity"""
 
-    def __init__(self, bundle, branch, dev="cpu"):
+    def __init__(self, bundle, dev="cpu"):
         import torch
-        from vesper_turn_branch import BranchTurn, GraphBranchTurn
-        b = torch.load(bundle, map_location="cpu", weights_only=False); self.dev = dev; self.meta = b.get("meta", {})
-        cls = GraphBranchTurn if str(dev).startswith("cuda") and not os.environ.get("VESPER_NO_GRAPH") else BranchTurn      # on a GPU the per-call work is recorded once as a CUDA graph (same arithmetic)
-        self.net = cls(b["members"], torch.load(branch, map_location="cpu", weights_only=False), dev, WIN); del b
+        from vesper_turn import GraphTurnNetwork, TurnNetwork
+        b = torch.load(bundle, map_location="cpu", weights_only=True); self.dev = dev; self.meta = b.get("meta", {})
+        self.net = (GraphTurnNetwork if dev.startswith("cuda") and not os.environ.get("VESPER_NO_GRAPH") else TurnNetwork)(b, dev, WIN)
+        self.int_source = "head"                                   # the policy file sets it: "floor" (the user's share of the floor forecast), "head" or "mix"
         self.threads = 1                                           # intra-op threads for the batched matmuls on the CPU (set by VesperASR)
 
     def new_state(self):
         """a fresh per-conversation state; every stream owns one, so streams share the loaded model without sharing anything else"""
         return self.net.new_state()
 
-    def step(self, mel_u8, vad_u8, stf, nem, state):
-        """mel_u8 (2,n,80) uint8, vad_u8 (n,2) uint8, stf (n,10), nem (n,1026) ->
-        hazards (n,4) [EOT user, EOT agent, INT user, INT agent] (the user's two from the decision branch), acts (n,16),
-        sig (n,11) the numbers the send policy reads (vesper_turn_branch.SIGNALS), why (n,4) [finished, finished then added more, mid-thought, trailed off]"""
+    def step(self, mel_u8, vad_u8, stf, nem, state, frames=None, probes=None):
+        """mel_u8 (2,n,80) uint8, vad_u8 (n,2) uint8, stf (n,10), nem (n,1026); frames (int8 groups (U,7,256), index (n,)) and
+        probes (int8 groups (V,4,256), step (V,), index (n,)) as `TailProbes.inputs` returns them
+        -> hazards (n,4) [EOT user, 0, barge-in user, take-over user], acts (n,16), sig (n, len(SIGNALS)) for the send policy, why (n,4)"""
         import torch
-        a = (torch.from_numpy(mel_u8.astype(np.float32)), torch.from_numpy(vad_u8.astype(np.float32) / 255.0),
-             torch.from_numpy(stf.astype(np.float32)), torch.from_numpy(nem.astype(np.float32)))
-        a = tuple(x.to(self.dev) for x in a)
-        torch.set_num_threads(self.threads)                           # the heads' other torch ops are tiny and run on one thread
+        tensor = lambda x: torch.from_numpy(x).to(self.dev)
+        if frames is not None:
+            frames = (tensor(frames[0]).float() / 32.0, tensor(frames[1]))
+        if probes is not None:
+            probes = (tensor(probes[0]).float() / 32.0, tensor(probes[1]), tensor(probes[2]))
+        torch.set_num_threads(self.threads)
         try:
-            (ev, aux, _, _), br = self.net.step(*a, state)
+            out = self.net.step(tensor(mel_u8.astype(np.float32)), tensor(vad_u8.astype(np.float32) / 255.0), tensor(stf.astype(np.float32)),
+                                tensor(nem.astype(np.float32)), state, frames, probes)
         finally:
             torch.set_num_threads(1)
-        p = torch.sigmoid(ev).mean(0)
-        p[:, 0] = br["event"][:, 0]; p[:, 2] = br["event"][:, 1]
-        acts = aux.reshape(aux.shape[0], -1, 4, 4).softmax(-1).mean(0).reshape(-1, 16)       # per group of 4: turn, backchannel, floor-take, no-floor-take
-        return p.cpu().numpy(), acts.cpu().numpy(), self.net.signals(br).float().cpu(), br["why"].float().cpu().numpy()
+        n = nem.shape[0]
+        hazards = np.zeros((n, 4), np.float32)
+        future = out["future"]
+        hazards[:, 0] = end_of_turn_probability(out["event"][:, 0].cpu().numpy(), future[:, 2].cpu().numpy(), future[:, 3].cpu().numpy())
+        if self.int_source == "floor":
+            interrupt = out["floor"][:, 0, 2:].mean(-1)
+        else:
+            interrupt = out["mix" if self.int_source == "mix" else "event"][:, 1]
+        hazards[:, 2] = interrupt.cpu().numpy()
+        hazards[:, 3] = out["floor"][:, 0, 2:].mean(-1).cpu().numpy()   # take-over: the floor the user is expected to hold 0.7-2.4 s ahead (reported, barge-in does not read it)
+        acts = np.zeros((n, 16), np.float32)
+        acts[:, 0:4] = acts[:, 8:12] = out["acts"].cpu().numpy()      # the user's ending / onset; nothing is read for the agent
+        return hazards, acts, self.signals(out).float().cpu(), out["why"].float().cpu().numpy()
+
+    @staticmethod
+    def signals(out):
+        """the model's outputs as (n, len(SIGNALS)) numbers in 0..1, in the order of vesper_send_policy.SIGNALS"""
+        import torch
+        column = lambda x, i: x[:, i:i + 1]
+        total = lambda x: x.sum(-1, keepdim=True)
+        mean = lambda x: x.mean(-1, keepdim=True)
+        resume, following, stretch = out["resume"], out["next"], out["stretch"]
+        next_words, future, floor = out["next_words"], out["future"], out["floor"]
+        columns = dict(
+            br_eot=column(out["event"], 0), eot_why=out["done"], x_finished=out["finished"], x_done=out["over"],
+            risk_new=column(resume, 4), risk_new1=column(resume, 2), risk=column(resume, 4),
+            go_patient=column(out["go"], 0), go_quick=column(out["go"], 1), when=out["when"], now=out["now"],
+            mix_eot=column(out["mix"], 0), mix_int=column(out["mix"], 1),
+            left_none=column(out["words_left"], 0), left_two=total(out["words_left"][:, :3]),
+            next_user=total(following[:, :4]), next_user_floor=column(following, 0) + column(following, 2), next_other=total(following[:, 4:8]),
+            cur_backchannel=column(stretch, 1), cur_floor=column(stretch, 0) + column(stretch, 2), noise=column(out["sound"], 1),
+            word_02=column(next_words[:, 0], 0), word_04=total(next_words[:, 0, :2]), word_10=total(next_words[:, 0, :4]),
+            word_30=total(next_words[:, 0, :7]), word2_10=total(next_words[:, 1, :4]),
+            user_02=column(future, 0), user_06=column(future, 1), user_12=column(future, 2), user_20=column(future, 3),
+            other_06=column(future, 5), other_20=column(future, 7),
+            floor_user=mean(floor[:, 0, :3]), floor_user_late=mean(floor[:, 0, 3:]), floor_other=mean(floor[:, 1, :3]),
+            complete=out["complete"], cut_off=out["cut_off"])
+        return torch.cat([columns[name] for name in SIGNALS], -1).clamp(0, 1)
+
+
+class TailProbes:
+    """which recognizer inputs each 20 ms frame reads, timed as in training.
+
+    Chunk frames: the seven of the last closed chunk. Probes: looks at the chunk still filling, made 160, 320 and 480 ms into it, and only
+    near a decision (the user's first PROBE_ONSET frames of speech, or the first PROBE_TRAIL frames of quiet after it): each costs an
+    encoder pass"""
+
+    def __init__(self, onset=PROBE_ONSET, trail=PROBE_TRAIL):
+        self.onset, self.trail = onset, trail
+        self.last_quiet, self.last_voiced = -1, -10 ** 9
+        self.made = 0                              # probes encoded so far
+        self._recent = {}                          # (chunk, step) -> codes: a probe serves several calls
+
+    def near(self, t, voiced):
+        if voiced:
+            self.last_voiced = t
+            return t - self.last_quiet <= self.onset
+        self.last_quiet = t
+        return t - self.last_voiced <= self.trail
+
+    def inputs(self, ts, voiced, codes, backbone):
+        """ts: frame numbers; voiced: bool per frame; codes: the closed chunks' int8 frames; backbone: the user's `Backbone`
+        -> (chunk frames or None, probes or None), in the layout `vesper_turn` documents"""
+        n = len(ts)
+        frame_slot, probe_slot = {}, {}
+        frame_groups, probe_groups, probe_steps = [], [], []
+        frame_index, probe_index = np.full(n, -1, np.int64), np.full(n, -1, np.int64)
+        for i, t in enumerate(ts):
+            end_s = (t + 1) * FR
+            chunk = int(math.floor(end_s / CHUNK_S + 1e-9))
+            last = 7 * chunk - 3                                                     # the frame of the closed chunks this 20 ms frame reads up to
+            if chunk >= 1 and last < len(codes):
+                if last not in frame_slot:
+                    frame_slot[last] = len(frame_groups)
+                    frame_groups.append(codes[np.clip(np.arange(last - 6, last + 1), 0, None)])
+                frame_index[i] = frame_slot[last]
+            near = self.near(t, bool(voiced[i]))
+            steps_in = int(math.floor((end_s - chunk * CHUNK_S) / 0.08 + 1e-6))      # 80 ms steps into the filling chunk
+            step = min(steps_in // 2, len(PROBE_STEPS)) - 1
+            if not near or chunk < 1 or step < 0:
+                continue
+            key = (chunk, step)
+            if key not in probe_slot:
+                got = self._recent.get(key)
+                if got is None:
+                    got = backbone.tail_codes(chunk, PROBE_STEPS[step])
+                    if got is None:
+                        continue
+                    self.made += 1
+                    self._recent[key] = got
+                    if len(self._recent) > 16:
+                        del self._recent[next(iter(self._recent))]
+                probe_slot[key] = len(probe_groups)
+                probe_groups.append(got)
+                probe_steps.append(step)
+            probe_index[i] = probe_slot[key]
+        frames = (np.stack(frame_groups), frame_index) if frame_groups else None
+        probes = (np.stack(probe_groups), np.array(probe_steps, np.int64), probe_index) if probe_groups else None
+        return frames, probes
 
 
 # ----------------------------------------------------------------------------------------------------------------------------- pipeline
@@ -639,37 +688,46 @@ class Cancel:
 class VesperASR:
     """loads everything once; `stream()` opens one conversation. `models` holds the ONNX backbone, decoder, joiner and the head bundles."""
 
-    def __init__(self, models, device="auto", phases=PHASES, threads=None, lang="en-US", warmup=True, vocalization=True):
+    def __init__(self, models, device="auto", phases=PHASES, threads=None, lang="en-US", warmup=True, vocalization=True, memory_pool=True):
         """device: "auto" (the GPU if torch sees one, else the CPU; an encoder that cannot use the GPU runs on the CPU with a warning saying why), "cpu", or
-        "cuda" (turn head and encoder on the GPU; raises if the encoder cannot). Results are the same on both.
+        "cuda" (turn head and encoder on the GPU; raises if the encoder cannot). Both give the same results to float rounding.
         lang: the ASR language prompt: "en-US" (default; what the heads were trained on), another key of PROMPTS, or "auto" to let the model pick and switch.
-        threads: CPU threads for the encoder and turn head (default: a third of the cores, at most 6).
+        threads: CPU threads for the encoder (default: a third of the logical cores, at most 6). On the CPU the turn model uses up to 2 of them.
         vocalization: False leaves the whisper head out: its file is not needed, `Word.whisper` stays 0, `Transcript.whisper` is None and `Transcript.segments` is empty. Nothing else changes.
+        memory_pool: when the encoder runs on the CPU, let ONNX Runtime keep its working memory between passes: about 10% faster. It costs under 0.1 GB of RAM with the CPU encoder file, about 0.9 GB without it.
         warmup: run a short synthetic stream at load (about a second) so the first real chunk does not pay the one-time CUDA / ONNX initialisation."""
         import os
         import torch                                       # before onnxruntime: it puts torch's CUDA / cuDNN DLLs on the search path the CUDA provider uses
         import onnxruntime as ort
         from vesper_vocalization import VocalizationReader
         from vesper_send_policy import SendScorer
+        from vesper_graph_encoder import CUDA_OPTIONS
         self.models = Path(models)
-        if not (lang in PROMPTS or str(lang).isdigit()):
-            raise ValueError(f"lang must be one of {', '.join(PROMPTS)} (or a prompt index), got {lang!r}")
-        self.prompt = int(lang) if str(lang).isdigit() else PROMPTS[lang]
+        if not (lang in PROMPTS or (str(lang).isdecimal() and int(lang) <= PROMPTS["auto"])):
+            raise ValueError(f"lang must be one of {', '.join(PROMPTS)} or a prompt index from 0 to {PROMPTS['auto']}, got {lang!r}")
+        if threads is not None and not (isinstance(threads, int) and threads >= 0):
+            raise ValueError(f"threads must be a whole number, 0 or more (0 or None: the default), got {threads!r}")
+        if not isinstance(device, str):
+            raise ValueError(f"device must be 'auto', 'cpu' or 'cuda', got {device!r}")
+        self.prompt = PROMPTS[lang] if lang in PROMPTS else int(lang)
         torch.set_num_threads(1)           # the per-block ops are small; one thread is fastest
         self.dev = "cuda" if device == "auto" and torch.cuda.is_available() else ("cpu" if device == "auto" else device)
         if self.dev not in ("cpu",) and not self.dev.startswith("cuda"):
             raise ValueError(f"device must be 'auto', 'cpu' or 'cuda', got {device!r}")
         if self.dev.startswith("cuda") and not torch.cuda.is_available():
             raise RuntimeError("device='cuda' needs a CUDA build of torch (pip install torch --index-url https://download.pytorch.org/whl/cu128)")
-        o = ort.SessionOptions(); o.intra_op_num_threads = threads or max(1, min(6, (os.cpu_count() or 4) // 3)); o.enable_cpu_mem_arena = False; o.enable_mem_pattern = False; o.log_severity_level = 3
+        o = ort.SessionOptions(); o.intra_op_num_threads = threads or max(1, min(6, (os.cpu_count() or 4) // 3)); o.enable_cpu_mem_arena = bool(memory_pool) and not self.dev.startswith("cuda"); o.enable_mem_pattern = False; o.log_severity_level = 3
         def find(f):                                                       # files may sit in subfolders (the release bundle layout)
             for p in self.models.rglob(f):
                 return p
             raise FileNotFoundError(f"{f} not found under {self.models}: download the release files into it with: python get_models.py {self.models}")
         self.find = find
-        self.gpu_enc = self.dev.startswith("cuda") and "CUDAExecutionProvider" in ort.get_available_providers()      # pip install onnxruntime-gpu
+        shipped = next(iter(self.models.rglob("encoder_taps_mixed_int8_fp16w.onnx")), None)      # absent in a `get_models.py --cpu` folder
+        cpu_model = next(iter(self.models.rglob("encoder_taps_cpu.onnx")), None)                  # its int8 form: faster and lighter on a CPU
+        self.gpu_enc = (self.dev.startswith("cuda") and "CUDAExecutionProvider" in ort.get_available_providers()      # pip install onnxruntime-gpu
+                        and (shipped is not None or cpu_model is None))
         o1 = ort.SessionOptions(); o1.intra_op_num_threads = 1; o1.inter_op_num_threads = 1; o1.log_severity_level = 3      # the decoder, joiner and voice detector are tiny: one thread beats thread hand-offs
-        self._mk = lambda f, gpu=False: ort.InferenceSession(str(self.find(f)), o if gpu else o1, providers=["CUDAExecutionProvider", "CPUExecutionProvider"] if gpu and self.gpu_enc else ["CPUExecutionProvider"])
+        self._mk = lambda f, gpu=False: ort.InferenceSession(str(self.find(f)), o if gpu else o1, providers=[("CUDAExecutionProvider", CUDA_OPTIONS), "CPUExecutionProvider"] if gpu and self.gpu_enc else ["CPUExecutionProvider"])
         self.vad_sess = ort.InferenceSession(str(_asset("silero_vad_16k_op15.onnx")), o1, providers=["CPUExecutionProvider"])
         with open(_asset("tokens.txt"), encoding="utf8") as fh:
             self.vocab = [ln.rstrip("\n").rsplit(" ", 1)[0] for ln in fh]
@@ -684,18 +742,21 @@ class VesperASR:
             except Exception as e:
                 warnings.warn(f"the CUDA-graph encoder could not load ({type(e).__name__}: {e}); using the plain GPU encoder", RuntimeWarning, stacklevel=2)
         if not self.graph_enc:
-            self.enc = self._mk("encoder_taps_mixed_int8_fp16w.onnx", gpu=True)
-        self.turn = Turn(self.find("vesperturn_int8.pt"), self.find("vesperturn_branch_int8.pt"), self.dev)
-        self.turn.threads = 1 if self.dev.startswith("cuda") else o.intra_op_num_threads
+            use_cpu_model = not self.gpu_enc and cpu_model is not None
+            self.enc = self._mk("encoder_taps_cpu.onnx" if use_cpu_model else "encoder_taps_mixed_int8_fp16w.onnx", gpu=True)      # gpu=True: the multithreaded options
+        self.turn = Turn(self.find("vesperturn_int8.pt"), self.dev)
+        self.turn.threads = 1 if self.dev.startswith("cuda") else min(2, o.intra_op_num_threads)     # 2 is as fast as more on these small matrices and uses far less CPU
         self.voc = VocalizationReader.from_package(self.find("vespervocalization_int8.pt")) if vocalization else None
-        self.scorer = SendScorer(torch.load(self.find("vespersend.pt"), map_location="cpu", weights_only=False))          # the send policy's two small networks, on the CPU
+        self.scorer = SendScorer(torch.load(self.find("vespersend.pt"), map_location="cpu", weights_only=True))          # the send policy's small networks, on the CPU
         self.agent_slot = self.scorer.meta.get("side") == "agent"                # whether the turn model is told when your agent is talking (the tts_playing flag)
         self.int_theta = float(self.scorer.meta["int_theta"])
+        self.turn.int_source = self.scorer.meta.get("int_source", "head")
         self.phases = tuple(phases)
         self._check_versions()
         self.gpu_enc = self.enc.get_providers()[0] == "CUDAExecutionProvider"       # onnxruntime lists CUDA as available even when cuDNN / CUDA DLLs are missing and then falls back to the CPU on its own: report what really loaded
         if self.dev.startswith("cuda") and not self.gpu_enc:
-            why = ("the CPU-only onnxruntime is installed: pip uninstall onnxruntime && pip install -r requirements-gpu.txt (onnxruntime-gpu)" if "CUDAExecutionProvider" not in ort.get_available_providers()
+            why = ("this folder holds only the CPU encoder: run get_models.py without --cpu" if shipped is None and cpu_model is not None else
+                   "the CPU-only onnxruntime is installed: pip uninstall onnxruntime && pip install -r requirements-gpu.txt (onnxruntime-gpu)" if "CUDAExecutionProvider" not in ort.get_available_providers()
                    else "onnxruntime-gpu is installed but CUDA / cuDNN failed to load (it needs CUDA 12.x and cuDNN 9; import torch before onnxruntime so its DLLs are found)")
             if device == "cuda":                                           # asked for the GPU explicitly: fail instead of running slowly
                 raise RuntimeError("device='cuda' but the encoder cannot use the GPU: " + why)
@@ -716,10 +777,10 @@ class VesperASR:
     def _check_versions(self):
         """every VesperASR model file stores its model version; warn (do not fail) when a folder holds others"""
         import torch
-        seen = {"vesperturn_int8.pt": str(self.turn.meta.get("version", "unknown"))}              # the 78 MB turn bundle is already loaded
-        for f in ("vesperturn_branch_int8.pt", "vespersend.pt") + (("vespervocalization_int8.pt",) if self.voc else ()):
+        seen = {"vesperturn_int8.pt": str(self.turn.meta.get("version", "unknown"))}              # the turn bundle is already loaded
+        for f in ("vespersend.pt",) + (("vespervocalization_int8.pt",) if self.voc else ()):
             try:
-                seen[f] = str(torch.load(self.find(f), map_location="cpu", weights_only=False).get("meta", {}).get("version", "unknown"))
+                seen[f] = str(torch.load(self.find(f), map_location="cpu", weights_only=True).get("meta", {}).get("version", "unknown"))
             except Exception:                                                  # an unreadable meta block never stops the runtime
                 seen[f] = "unknown"
         bad = {f: v for f, v in seen.items() if v != MODELS_VERSION}
@@ -727,7 +788,7 @@ class VesperASR:
             warnings.warn(f"vesperasr {__version__} runs the {MODELS_VERSION} model files but " + ", ".join(f"{f} is {v}" for f, v in bad.items()) + ": download them again with get_models.py.", RuntimeWarning, stacklevel=3)
 
     def stream(self, preset="balanced", fast=True, fast_margin=None, standby=4.0, duck=False, duck_after=0.06, duck_release=0.4, history_s=30.0, policy="adaptive", eot_threshold=None, **policy_kw):
-        """preset: "balanced" (default) or another eagerness: "instant" / "snappy" / "careful" / "patient". price=, threshold=, eps=, ramp= override single numbers of it (vesper_send_policy.SendPolicy).
+        """preset: "balanced" (default) or another eagerness: "instant" / "snappy" / "careful" / "patient". price=, threshold=, reply_price=, reply_threshold=, send_now= override single numbers of it (vesper_send_policy.SendPolicy).
         policy: "adaptive" (default: the send policy above, sends early and commits separately) or "threshold": the turn is complete at the first silent frame where the
         end-of-turn probability reaches eot_threshold (default vesper_send_policy.EOT_THRESHOLD); Send and Commit then come together, and presets do not apply.
         fast: judge the transcript complete from a probe of the still-filling encoder chunk instead of waiting for the chunk to close (about 0.4 s sooner).
@@ -766,6 +827,9 @@ MARGIN_S = 0.16                                          # committed path: a sen
 MARGIN_FAST = 0.0                                        # fast path: a probe that saw audio up to this long after the user's last voiced frame is enough (probes only run while a send is otherwise due)
 
 
+MAX_SAMPLE = 100.0                                       # full scale is 1; beyond this the input is broken and would overflow the features
+
+
 def _block(x, name):
     """validate and normalise one audio block to a 1-D float32 array"""
     x = np.asarray(x)
@@ -779,8 +843,8 @@ def _block(x, name):
         raise TypeError(f"{name} audio must be float (-1..1) or int16, got {x.dtype}")
     else:
         x = x.astype(np.float32, copy=False)
-    if len(x) and not np.isfinite(x).all():
-        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+    if len(x) and not (np.abs(x) <= MAX_SAMPLE).all():          # also false for NaN
+        x = np.clip(np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0), -MAX_SAMPLE, MAX_SAMPLE)
     return np.ascontiguousarray(x)
 
 
@@ -859,19 +923,26 @@ class Stream:
     """
 
     def __init__(self, rt, preset="balanced", fast=True, fast_margin=None, standby=4.0, duck=False, duck_after=0.06, duck_release=0.4, history_s=30.0, policy="adaptive", eot_threshold=None, **policy_kw):
+        for name, value in (("duck_after", duck_after), ("duck_release", duck_release), ("fast_margin", fast_margin), ("standby", standby), ("history_s", history_s)):
+            if value is None and name in ("fast_margin", "standby", "history_s"):          # None: the default, off, or keep everything
+                continue
+            if not (isinstance(value, (int, float, np.number)) and math.isfinite(value) and value >= 0):
+                raise ValueError(f"{name} must be a finite number of seconds, 0 or more; got {value!r}")
+        self._lock, self._failed = threading.Lock(), None
         self.duck = bool(duck); self._duck_n = max(1, round(duck_after / FR)); self._duck_rel = max(1, round(duck_release / FR)); self.ducked = False; self._duck_block = False; self._quiet = 0
         self.rt = rt; self._tstate = rt.turn.new_state(); self.closed = False; self.standby = bool(standby); self.standby_frames = 0; self.fast = fast; self.margin = MARGIN_FAST if fast_margin is None else float(fast_margin); self._covered = -1; self.probes = 0; self._tail = None
         self.user = Chan(rt, standby)
         self.policy = _policy(rt.scorer, policy, preset, eot_threshold, policy_kw)
         self.agent_v = Hist()                                         # per voice-detector step (32 ms): was the agent talking
         self.struct = Struct(); self.t = 0
+        self.tail = TailProbes()
         self.words = WordStream(rt.vocab); self.queue = []; self._ntok = 0; self.utt = []; self.sent_utt = []
         self.vs, self.va = Hist(strict=False), Hist(strict=False)                     # vocalization frame score / attention per encoder frame (user channel)
         self.agent_spoke = False; self._live = False; self._send_t = -1e9; self._stale_t = -1e9
         self.tts_playing = False                      # set True while your agent's voice is playing (its playing state, or a voice detector on the TTS audio): Interrupt and ducking need it
         self._int_on = False; self.voiced = 0; self.last_voiced = -1; self._recent = collections.deque(maxlen=150)   # speech flags of the last 3 s
         self.acts = Hist(strict=False)                                # per 20 ms frame: dialogue-act reading, (16,) = 4 groups x [turn, backchannel, floor_take, no_floor_take]
-        self.hazards = Hist(strict=False)                             # per 20 ms frame: mean EOT/INT probabilities of the ensemble, (4,)
+        self.hazards = Hist(strict=False)                             # per 20 ms frame: [end of turn, 0, barge-in, take-over] of the user, (4,)
         self.risk = Hist(strict=False)                                # per 20 ms frame: the reply policy's risk that the user goes on (1 while they speak and in the first 0.16 s of a pause; policy='threshold': 1 - the end-of-turn probability)
         self.why = Hist(strict=False)                                 # per 20 ms frame: (4,) finished / finished then added more / mid-thought / trailed off
         self._keep = None if history_s is None else max(int(round(history_s / FR)), 150)     # per-frame outputs kept (frames); everything the decisions read is bounded separately
@@ -921,23 +992,51 @@ class Stream:
 
     def push(self, user):
         """the user's audio, mono 16 kHz, any block length, including empty; returns the events that became due.
-        float32/float64 in -1..1 as is; int16 is scaled by 1/32768; (n, 1) arrays are squeezed. Stereo, other sample types or a push after `finish()` raise (a wrong sample rate cannot be detected: resample to 16 kHz first). NaN and inf are treated as silence"""
+        float32/float64 in -1..1 as is; int16 is scaled by 1/32768; (n, 1) arrays are squeezed. Stereo, other sample types or a push after `finish()` raise (a wrong sample rate cannot be detected: resample to 16 kHz first). NaN and inf are treated as silence, and values far outside full scale are clipped"""
         if self.closed:
             raise RuntimeError("this Stream has finished: open a new one with rt.stream() for the next conversation")
         user = _block(user, "user")
         if not len(user):
             return []
-        self.user.push(user)
-        self.agent_v += [255 if (self.tts_playing and self.rt.agent_slot) else 0] * (len(self.user.v) - len(self.agent_v))
-        return self._advance()
+        with self._exclusive():
+            events = []
+            for start in range(0, len(user), MAX_PUSH):
+                self.user.push(user[start:start + MAX_PUSH])
+                self._mark_agent()
+                events += self._advance()
+            return events
+
+    def _mark_agent(self):
+        """record whether the agent was talking during the voice-detector steps just added"""
+        level = 255 if (self.tts_playing and self.rt.agent_slot) else 0
+        self.agent_v += [level] * (len(self.user.v) - len(self.agent_v))
+
+    @contextlib.contextmanager
+    def _exclusive(self):
+        """one caller at a time, and no reuse after an error: a half-advanced stream would give wrong results without saying so"""
+        if self._failed is not None:
+            raise RuntimeError(f"this Stream stopped after an earlier error ({self._failed}): open a new one with rt.stream()")
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError("a Stream takes one call at a time: give each thread or call its own rt.stream()")
+        try:
+            yield
+        except BaseException as error:
+            self._failed = f"{type(error).__name__}: {error}"
+            raise
+        finally:
+            self._lock.release()
 
     def finish(self):
         """end of the audio: the turn is over. Sends whatever the user said that no live send covers yet, if they spoke in the last 3 s"""
         if self.closed:
             return []                                                # finishing twice is harmless
+        with self._exclusive():
+            return self._finish()
+
+    def _finish(self):
         self.closed = True
         self.user.finish()
-        self.agent_v += [255 if (self.tts_playing and self.rt.agent_slot) else 0] * (len(self.user.v) - len(self.agent_v))
+        self._mark_agent()
         ev = self._advance(final=True)
         self._feed(float("inf"), ev)
         if not self._live and sum(self._recent) >= 8:               # end-of-stream flush: voiced >= 160 ms in the last 3 s and no live send
@@ -995,7 +1094,8 @@ class Stream:
                 self.standby_frames += n                                          # standby: nothing to hear, the turn head sleeps too
                 haz, acts, sig, why = np.zeros((n, 4), np.float32), np.zeros((n, 16), np.float32), None, np.zeros((n, 4), np.float32)
             else:
-                haz, acts, sig, why = self.rt.turn.step(M, Vd, stf, nem, self._tstate)
+                fr, pr = self.tail.inputs(ts, Vd[:, 0] > 127, cu[0], self.user.bb)
+                haz, acts, sig, why = self.rt.turn.step(M, Vd, stf, nem, self._tstate, fr, pr)
             self.hazards += list(haz); self.acts += list(acts); self.why += list(why)
             for i, t in enumerate(ts):
                 self._frame(t, Vd[i], haz[i], None if sig is None else sig[i], ev)
@@ -1094,7 +1194,7 @@ class Stream:
         if self.fast and not ready and not speech and self.last_voiced >= 0 and self.policy.would_send(sig):
             pr = self.user.bb.probe(t_s); self.probes += 1
             ready = pr is not None and pr.covers >= (self.last_voiced + 1) * FR + self.margin - 1e-9
-        now_on = sig is not None and float(sig[9]) > self.rt.scorer.theta          # the branch reads "the user is still talking"
+        now_on = sig is not None and float(sig[9]) > self.rt.scorer.theta          # the turn model reads "the user is still talking"
         d = self.policy.step(sig, now_on or (speech and not (self.policy.sent and self.voiced < RESUME_FRAMES)), ready)   # the voice detector also holds everything back while it hears speech; right after a send a blip of it (breath, click) is not the user going on; words from the ASR still are
         risk = self.policy.risk; self.risk.append(risk)
         if d.action == "cancel" and self._live:
@@ -1110,20 +1210,28 @@ class Stream:
 def main(argv=None):
     """python vesperasr.py MODELS AUDIO.wav [--preset balanced | --threshold 0.5]: stream a recording through the runtime and print the events"""
     import argparse
+    import sys
     import soundfile as sf
     ap = argparse.ArgumentParser(description=main.__doc__)
     ap.add_argument("models", help="folder holding the release files"); ap.add_argument("audio", help="the user's speech, 16 kHz mono wav/flac")
     ap.add_argument("--preset", help="send behaviour: instant / snappy / balanced (default) / careful / patient")
     ap.add_argument("--threshold", type=float, metavar="P", help="hold / complete instead: the turn ends where the end-of-turn probability reaches P (presets do not apply)")
-    ap.add_argument("--gpu", action="store_true", help="force the GPU (the default picks it when torch sees one)")
-    ap.add_argument("--cpu", action="store_true", help="force the CPU")
+    where = ap.add_mutually_exclusive_group()
+    where.add_argument("--gpu", action="store_true", help="force the GPU (the default picks it when torch sees one)")
+    where.add_argument("--cpu", action="store_true", help="force the CPU")
     a = ap.parse_args(argv)
     if a.threshold is not None and a.preset is not None:
         ap.error("--threshold replaces the presets: give one or the other")
+    if not Path(a.audio).is_file():
+        ap.error(f"{a.audio}: no such file")
     info = sf.info(a.audio)
     if info.samplerate != 16000 or info.channels != 1:
         ap.error(f"{a.audio} is {info.samplerate} Hz with {info.channels} channel(s): a 16 kHz mono file is needed")
-    rt = VesperASR(a.models, device="cuda" if a.gpu else "cpu" if a.cpu else "auto")
+    try:
+        whisper = any(Path(a.models).rglob("vespervocalization_int8.pt"))       # the whisper head is optional
+        rt = VesperASR(a.models, device="cuda" if a.gpu else "cpu" if a.cpu else "auto", vocalization=whisper)
+    except (ValueError, RuntimeError, FileNotFoundError) as error:
+        sys.exit(str(error))
     kw = dict(policy="threshold", eot_threshold=a.threshold) if a.threshold is not None else {}
     for e in rt.transcribe(a.audio, a.preset or "balanced", **kw).events:
         print(_fmt(e))

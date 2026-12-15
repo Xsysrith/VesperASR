@@ -21,7 +21,7 @@ from onnx import TensorProto as T, helper, numpy_helper
 def main(models):
     src = next(Path(models).rglob("encoder_taps_mixed_int8_fp16w.onnx"), None)
     if src is None:
-        sys.exit(f"encoder_taps_mixed_int8_fp16w.onnx not found under {models}: download it first with python get_models.py {models}")
+        sys.exit(f"encoder_taps_mixed_int8_fp16w.onnx not found under {models}: download it first with python get_models.py {models} (without --cpu)")
     dst = src.with_name("encoder_taps_gpu.onnx")
     m = onnx.load(str(src), load_external_data=False); g = m.graph
     for name, v in (("_c0", 0.0), ("_c255", 255.0)):

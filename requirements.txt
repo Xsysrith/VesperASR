@@ -1,5 +1,5 @@
 numpy
-torch
-onnxruntime
+torch>=2.6          # older versions can run code from a crafted model file even with weights_only=True
+onnxruntime>=1.22      # older versions cannot run the 8-bit CPU encoder
 soundfile
 sounddevice      # microphone demo and example only
